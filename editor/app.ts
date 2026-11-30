@@ -327,6 +327,20 @@ export async function mountViewer(options: {
   }
   syncHistoryButtons()
   let redrawTimer: ReturnType<typeof setTimeout> | undefined
+  /** Redraws the whole page once nothing is being edited, when an edit left it stale. Called again
+   *  whenever a block or a table is left, so a redraw put off by editing still happens. */
+  const scheduleRedraw = (): void => {
+    clearTimeout(redrawTimer)
+    if (!pageStale) {
+      return
+    }
+    redrawTimer = setTimeout(() => {
+      // A table cell being typed in would be wiped out; leaving it calls this again.
+      if (!editing && !tables.busy()) {
+        draw(current)
+      }
+    }, 400)
+  }
 
   /** The outline, word count and link definitions, from the whole file; true when the definitions changed. */
   const refreshMeta = (): boolean => {
@@ -436,14 +450,7 @@ export async function mountViewer(options: {
     // Redraw the whole page once typing has stopped. The need is remembered, so moving on to another
     // block (which cancels the timer) does not lose it: the next block to close schedules it again.
     pageStale ||= wholePage
-    clearTimeout(redrawTimer)
-    if (pageStale) {
-      redrawTimer = setTimeout(() => {
-        if (!editing) {
-          draw(current)
-        }
-      }, 400)
-    }
+    scheduleRedraw()
   }
 
   const startEdit = (blk: HTMLElement | null, x: number, y: number, place?: 'start' | 'end'): void => {
@@ -621,6 +628,7 @@ export async function mountViewer(options: {
     render: (markdown) => renderBlocks(markdown, { mdx: options.mdx, definitions }).blocks.map((b) => b.html).join(''),
     rendered: () => {
       refreshMeta()
+      scheduleRedraw() // waits while a cell is being typed in; runs once the table is left
       showImages(docEl, images)
       find.refresh()
     },

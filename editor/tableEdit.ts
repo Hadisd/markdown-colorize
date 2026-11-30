@@ -16,6 +16,8 @@ export type TableEditing = {
   finish(): void
   /** Forgets the session without writing (the file changed somewhere else and the page was redrawn). */
   drop(): void
+  /** A table is being edited. */
+  busy(): boolean
 }
 
 export function mountTableEditing(o: {
@@ -290,6 +292,7 @@ export function mountTableEditing(o: {
       return true
     },
     finish,
+    busy: () => s !== null,
     drop() {
       closeMenu()
       s = null
