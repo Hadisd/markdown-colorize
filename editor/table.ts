@@ -103,7 +103,10 @@ export function serializeTable(t: Table): string {
   const pad = (cell: string, c: number): string => (t.aligns[c] === 'right' ? cell.padStart(widths[c]) : cell.padEnd(widths[c]))
   const format = (cells: string[]): string => {
     const inner = t.lined ? cells.map(pad) : cells
-    return `${t.indent}${t.lead ? '| ' : ''}${inner.join(' | ')}${t.trail ? ' |' : ''}`.replace(/[ \t]+$/, '')
+    // An empty edge cell needs its outer pipe; one column needs pipes to stay a table.
+    const lead = t.lead || cells.length === 1 || cells[0] === ''
+    const trail = t.trail || cells.length === 1 || cells[cells.length - 1] === ''
+    return `${t.indent}${lead ? '| ' : ''}${inner.join(' | ')}${trail ? ' |' : ''}`.replace(/[ \t]+$/, '')
   }
   const delimiter = keep && t.delimiter !== null ? t.delimiter : format(t.aligns.map((a, c) => dashes(a, t.lined ? widths[c] : 3)))
   const rows = t.rows.map((r) => (keep && r.line !== null ? r.line : format(r.cells)))

@@ -42,6 +42,18 @@ await build({
   logLevel: 'info'
 })
 
+// The document merge uses jsdiff; the frame loads this bundle without node_modules.
+await build({
+  entryPoints: ['src/sync.ts'],
+  outfile: 'editor/vendor/sync.js',
+  bundle: true,
+  format: 'esm',
+  target: 'es2022',
+  minify: true,
+  legalComments: 'none',
+  logLevel: 'info'
+})
+
 await build({
   entryPoints: ['src/worker/main.ts'],
   outfile: 'worker.mjs',

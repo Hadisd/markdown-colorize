@@ -69,6 +69,43 @@ test('a cell is one line of Markdown with its pipes escaped', () => {
   assert.equal(cellText('kept \\| as is'), 'kept \\| as is')
 })
 
+test('empty edge cells keep their columns when outer pipes were omitted', () => {
+  for (const source of [BARE, '| a | b\n|--|--\n|1 | 2', 'a | b |\n--|--|\n1 | 2|']) {
+    for (const row of [0, 1]) {
+      for (const col of [0, 1]) {
+        const original = parseTable(source)!
+        const expected = original.rows.map((r) => [...r.cells])
+        expected[row][col] = ''
+        const out = edit(source, (t) => setCell(t, row, col, ''))
+        const again = parseTable(out)
+        assert.ok(again, out)
+        assert.deepEqual(again.rows.map((r) => r.cells), expected, out)
+        const html = renderBlocks(out).blocks.map((b) => b.html).join('')
+        assert.match(html, /<table>/, out)
+        assert.equal((html.match(/<th(?:>| )/g) ?? []).length, 2, out)
+        assert.equal((html.match(/<td(?:>| )/g) ?? []).length, 2, out)
+      }
+    }
+  }
+})
+
+test('adding edge columns or deleting to one column keeps a bare table valid', () => {
+  for (const at of [0, 1]) {
+    const out = edit(BARE, (t) => deleteColumn(t, at))
+    const again = parseTable(out)
+    assert.ok(again, out)
+    assert.deepEqual(again.rows.map((r) => r.cells), at === 0 ? [['b'], ['2']] : [['a'], ['1']])
+    assert.match(renderBlocks(out).blocks[0].html, /<table>/)
+  }
+  for (const at of [0, 2]) {
+    const out = edit(BARE, (t) => addColumn(t, at))
+    const again = parseTable(out)
+    assert.ok(again, out)
+    assert.deepEqual(again.rows.map((r) => r.cells), at === 0 ? [['', 'a', 'b'], ['', '1', '2']] : [['a', 'b', ''], ['1', '2', '']])
+    assert.match(renderBlocks(out).blocks[0].html, /<table>/)
+  }
+})
+
 test('what is written is still the same table to the Markdown parser', () => {
   const out = edit(LINED, (t) => {
     setCell(t, 1, 1, cellText('a | b'))

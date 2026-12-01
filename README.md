@@ -34,6 +34,7 @@ Changes save as you type, and the view follows edits made elsewhere. Toolbar cho
 
 - An image that can't be found or downloaded shows its alt text. A path starting with `/` is read from the root of the Orca workspace the file is in, which may be a folder above the repository.
 - Raw HTML is cleaned to a short list of safe tags. MDX components are shown as code, not run.
+- If concurrent changes are too large to merge, both versions are saved between `<<<<<<<` and `>>>>>>>` conflict markers.
 
 ## License
 
