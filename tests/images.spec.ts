@@ -227,6 +227,137 @@ test('frame loader: rechecks files after a few seconds, keeps web images, looks 
   assert.equal(count('colorize.locate'), 2)
 })
 
+const imageAnswer = { status: 'data', mime: 'image/png', size: 3, etag: '1', data: 'AAEC', done: true }
+const imageCache = (overrides: Partial<Parameters<typeof createImageLoader>[0]> = {}) => {
+  const created: string[] = []
+  const revoked: string[] = []
+  const loader = createImageLoader({
+    text: () => '',
+    request: async () => imageAnswer,
+    createUrl: () => {
+      const url = `blob:${created.length + 1}`
+      created.push(url)
+      return url
+    },
+    revokeUrl: (url) => revoked.push(url),
+    ...overrides
+  })
+  return { loader, created, revoked }
+}
+const imageSources = ['https://example.com/a.png', 'https://example.com/b.png', 'https://example.com/c.png']
+
+test('frame cache: removed images are revoked and can be loaded again', async () => {
+  const { loader, revoked } = imageCache()
+  const [a, b] = imageSources
+  loader.retain([a, b])
+  await loader.load(a)
+  await loader.load(b)
+  loader.retain([b])
+  assert.equal(loader.cached(a), null)
+  assert.equal(loader.cached(b), 'blob:2')
+  assert.deepEqual(revoked, ['blob:1'])
+  loader.retain([])
+  assert.equal(loader.cached(b), null)
+  assert.deepEqual(revoked, ['blob:1', 'blob:2'])
+  loader.retain([a])
+  assert.equal(await loader.load(a), 'blob:3')
+})
+
+test('frame cache: entry and byte budgets evict the least recently used image', async () => {
+  for (const budget of [{ maxEntries: 2 }, { maxTotalBytes: 6 }]) {
+    const { loader, revoked } = imageCache(budget)
+    const [a, b, c] = imageSources
+    await loader.load(a)
+    await loader.load(b)
+    await loader.load(a) // a is now the most recently used
+    await loader.load(c)
+    assert.equal(loader.cached(a), 'blob:1')
+    assert.equal(loader.cached(b), null)
+    assert.equal(loader.cached(c), 'blob:3')
+    assert.deepEqual(revoked, ['blob:2'])
+  }
+})
+
+test('frame cache: displayed images stay valid until removed, even above the reuse budget', async () => {
+  const { loader, revoked } = imageCache({ maxEntries: 1, maxTotalBytes: 3 })
+  const [a, b] = imageSources
+  loader.retain([a, b])
+  await loader.load(a)
+  await loader.load(b)
+  assert.equal(loader.cached(a), 'blob:1')
+  assert.equal(loader.cached(b), 'blob:2')
+  assert.deepEqual(revoked, [])
+  loader.retain([b])
+  assert.deepEqual(revoked, ['blob:1'])
+  assert.equal(loader.cached(b), 'blob:2')
+})
+
+test('frame cache: an unchanged response cannot reuse a URL evicted during the request', async () => {
+  let clock = 0
+  let finishCheck!: (answer: unknown) => void
+  const { loader, revoked } = imageCache({
+    now: () => clock,
+    maxEntries: 1,
+    request: async (name, input) => {
+      if (name === 'colorize.locate') return { files: [], root: null }
+      if (input.etag) return new Promise((resolve) => { finishCheck = resolve })
+      return imageAnswer
+    }
+  })
+  await loader.load('a.png')
+  clock = 5000
+  const checking = loader.load('a.png')
+  await loader.load(imageSources[1]) // evicts the old a.png URL while its check is pending
+  finishCheck({ status: 'unchanged', etag: '1' })
+  assert.equal(await checking, 'blob:3')
+  assert.equal(loader.cached('a.png'), 'blob:3')
+  assert.deepEqual(revoked, ['blob:1', 'blob:2'])
+})
+
+test('frame cache: a removed request cannot repopulate the cache or overwrite a new request', async () => {
+  let finishFirst!: (answer: unknown) => void
+  let requests = 0
+  const { loader, created } = imageCache({ request: async () => {
+    if (++requests === 1) return new Promise((resolve) => { finishFirst = resolve })
+    return imageAnswer
+  } })
+  const [a] = imageSources
+  loader.retain([a])
+  const old = loader.load(a)
+  loader.retain([])
+  loader.retain([a])
+  assert.equal(await loader.load(a), 'blob:1')
+  finishFirst(imageAnswer)
+  assert.equal(await old, null)
+  assert.equal(loader.cached(a), 'blob:1')
+  assert.deepEqual(created, ['blob:1'])
+  assert.equal(requests, 2)
+})
+
+test('frame cache: removed queued images never reach the worker', async () => {
+  const finish: Array<(answer: unknown) => void> = []
+  const requested: unknown[] = []
+  const { loader } = imageCache({ request: async (_name, input) => {
+    requested.push(input.src)
+    return new Promise((resolve) => finish.push(resolve))
+  } })
+  const sources = Array.from({ length: 5 }, (_, i) => `https://example.com/${i}.png`)
+  loader.retain(sources)
+  const jobs = sources.map((src) => loader.load(src))
+  assert.equal(requested.length, 4)
+  loader.retain(sources.slice(0, 4))
+  finish.forEach((resolve) => resolve(imageAnswer))
+  const results = await Promise.all(jobs)
+  assert.equal(results[4], null)
+  assert.deepEqual(requested, sources.slice(0, 4))
+})
+
+test('frame cache: incomplete images are not kept', async () => {
+  const { loader, created } = imageCache({ request: async () => ({ ...imageAnswer, size: 4 }) })
+  assert.equal(await loader.load(imageSources[0]), null)
+  assert.deepEqual(created, [])
+})
+
 test('worker: an image request does not ask Orca which workspace is focused', async () => {
   const calls: string[] = []
   const root = mkdtempSync(join(tmpdir(), 'md-colorize-calls-'))

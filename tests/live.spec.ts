@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EditorState } from '@codemirror/state'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { buildDecorations, htmlToRanges, tableCells } from '../src/live.ts'
+import { buildDecorations, colorField, htmlToRanges, refreshCodeColors, tableCells } from '../src/live.ts'
 
 const options = {
   highlight: (code: string, lang: string) =>
@@ -16,9 +16,12 @@ type Found = { from: number; to: number; cls: string; point: boolean }
 const decorate = (doc: string): Found[] => {
   const state = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] })
   const out: Found[] = []
-  buildDecorations(state, options).between(0, doc.length, (from, to, value) => {
-    out.push({ from, to, cls: String(value.spec.class ?? ''), point: value.point })
-  })
+  const colors = buildDecorations(state, options)
+  for (const layer of [colors.syntax, colors.code]) {
+    layer.between(0, doc.length, (from, to, value) => {
+      out.push({ from, to, cls: String(value.spec.class ?? ''), point: value.point })
+    })
+  }
   return out
 }
 
@@ -60,6 +63,26 @@ test('fenced code takes its colors from the highlighter, character for character
   assert.ok(has(f, (x) => x.cls === 'hljs-keyword' && x.from === code && x.to === code + 5))
   assert.ok(has(f, (x) => x.cls === 'hljs-number' && x.from === code + 10 && x.to === code + 11))
   assert.ok(has(f, (x) => x.cls.includes('cm-codeblock')))
+})
+
+test('typing maps existing code colors without highlighting until the idle refresh', () => {
+  const seen: string[] = []
+  const field = colorField({ highlight: (code) => {
+    seen.push(code)
+    return `<span class="hljs-keyword">${code}</span>`
+  } })
+  const doc = '```js\nconst a = 1\n```'
+  let state = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), field] })
+  assert.deepEqual(seen, ['const a = 1'])
+  for (const insert of ['2', '3']) {
+    state = state.update({ changes: { from: state.doc.toString().indexOf('1'), insert } }).state
+    assert.equal(seen.length, 1, 'keystrokes must not call the expensive highlighter')
+    assert.equal(state.field(field).pending, true)
+    assert.ok(state.field(field).code.size > 0, 'existing colors stay visible')
+  }
+  state = state.update({ effects: refreshCodeColors.of(null) }).state
+  assert.deepEqual(seen, ['const a = 1', 'const a = 231'])
+  assert.equal(state.field(field).pending, false)
 })
 
 test('directory tree lines are compact while editing', () => {

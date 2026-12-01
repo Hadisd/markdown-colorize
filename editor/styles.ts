@@ -48,7 +48,6 @@ body { font-family: var(--md-text-font, ui-sans-serif, system-ui, -apple-system,
 #bar .seg button[aria-pressed="true"] { z-index: 2; }
 #bar .seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
 #bar .seg button:last-child { border-radius: 0 6px 6px 0; }
-#bar button[aria-pressed="true"] { border-color: var(--lav); color: var(--lav); }
 #main { display: flex; flex: 1; min-height: 0; }
 #scroll { flex: 1; overflow: auto; }
 #doc { max-width: var(--md-width, none); margin: 0 auto; padding: 22px 40px 80px; box-sizing: border-box; }

@@ -15,8 +15,8 @@ const makeHighlight = (ranges: Range[]): unknown => {
 
 const MAX_MATCHES = 5000
 
-/** Every case-insensitive occurrence of `query` under `root`, block by block. Exported for tests. */
-export function findRanges(root: HTMLElement, query: string): Range[] {
+/** Every case-insensitive occurrence of `query` under `root`, block by block. */
+function findRanges(root: HTMLElement, query: string): Range[] {
   const out: Range[] = []
   if (query === '') {
     return out

@@ -66,11 +66,10 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
 /**
  * Shows the open file as colored Markdown. Click a block (a paragraph, heading, list, code block...)
  * and that block turns into an editor for its own Markdown; click away and it is drawn again.
- * `editor` makes the blocks editable; it is passed in so a view without it never loads CodeMirror.
  */
 export async function mountViewer(options: {
   mdx: boolean
-  editor?: (parent: HTMLElement, options: LiveOptions) => LiveEditor
+  editor: (parent: HTMLElement, options: LiveOptions) => LiveEditor
 }): Promise<void> {
   const style = el('style')
   style.textContent = KATEX_CSS + CSS
@@ -239,6 +238,7 @@ export async function mountViewer(options: {
       outline.replaceChildren()
       showInfo(0)
       definitions = ''
+      showImages(docEl, images)
       return
     }
     let rendered: ReturnType<typeof renderBlocks>
@@ -249,6 +249,7 @@ export async function mountViewer(options: {
       docEl.replaceChildren(el('p', { class: 'empty' }, 'This file is too complex to draw here. Open the Source view.'))
       outline.replaceChildren()
       showInfo(0)
+      showImages(docEl, images)
       return
     }
     docEl.innerHTML = rendered.blocks.map((b) => blockHtml(b)).join('') // raw HTML in it is already cleaned
@@ -304,10 +305,10 @@ export async function mountViewer(options: {
   const eol = doc.value.includes('\r\n') ? '\r\n' : '\n' // line endings are kept as the file had them
   const norm = (t: string): string => t.replace(/\r\n?/g, '\n')
   let current = norm(doc.value)
-  const canEdit = options.editor !== undefined && !doc.readOnly
+  const canEdit = !doc.readOnly
   docEl.classList.toggle('editable', canEdit)
 
-  type Editing = { el: HTMLElement; editor: LiveEditor; pre: string; post: string; originalLength: number; originalHtml: string; stop: AbortController }
+  type Editing = { el: HTMLElement; editor: LiveEditor; pre: string; originalLength: number; originalHtml: string; stop: AbortController }
   let editing: Editing | null = null
   const history = new PageHistory()
   let sessionBefore = current
@@ -397,7 +398,7 @@ export async function mountViewer(options: {
     if (!editing) {
       return
     }
-    const { el: box, editor, pre, post, originalLength, originalHtml, stop } = editing
+    const { el: box, editor, pre, originalLength, originalHtml, stop } = editing
     const text = editor.getText()
     editing = null
     stop.abort() // the block's focusout listener
@@ -419,6 +420,8 @@ export async function mountViewer(options: {
     // The whole file first: the outline, the word count, and the link definitions this block may use.
     // A definition added, changed or removed is used by other blocks too, so the page is redrawn.
     let wholePage = changed && refreshMeta()
+    // Removing a heading or note changes other blocks' ids and numbers too.
+    wholePage ||= changed && /<h[1-6]\b|fn-ref|fn-def/.test(originalHtml)
     if (!changed && originalHtml !== '') {
       box.classList.remove('editing')
       box.innerHTML = originalHtml // as the page drew it, heading ids and all
@@ -432,7 +435,7 @@ export async function mountViewer(options: {
         pieces = []
       }
       // Heading ids and footnote numbers depend on the whole page, so such blocks trigger a redraw.
-      wholePage ||= changed && (pieces.some((b) => /^<h[1-6]\b/.test(b.html) || /fn-ref|fn-def/.test(b.html)) || /\[\^[^\]\s]+\]/.test(text))
+      wholePage ||= changed && (pieces.some((b) => /<h[1-6]\b|fn-ref|fn-def/.test(b.html)) || /\[\^[^\]\s]+\]/.test(text))
       box.outerHTML = pieces.length
         ? pieces.map((b) => blockHtml(b, pre.length)).join('')
         : `<div class="blk" tabindex="-1" data-from="${pre.length}" data-to="${pre.length + text.length}"><p>${escapeText(text)}</p></div>`
@@ -454,7 +457,7 @@ export async function mountViewer(options: {
   }
 
   const startEdit = (blk: HTMLElement | null, x: number, y: number, place?: 'start' | 'end'): void => {
-    if (!canEdit || !options.editor) {
+    if (!canEdit) {
       return
     }
     tables.finish()
@@ -517,7 +520,7 @@ export async function mountViewer(options: {
       }
     })
     const stop = new AbortController()
-    editing = { el: box, editor, pre, post, originalLength: to - from, originalHtml, stop }
+    editing = { el: box, editor, pre, originalLength: to - from, originalHtml, stop }
     box.addEventListener('focusout', (event) => {
       const moved = event.relatedTarget as Node | null
       // Leaving the window is not leaving the block; stay in it until focus really moves.

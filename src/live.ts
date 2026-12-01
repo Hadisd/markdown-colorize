@@ -2,7 +2,7 @@
 // visible, but headings, emphasis, links, lists, quotes and fenced code are colored in the page's
 // palette. Bundled by tools/build.mjs into editor/vendor/live.js. Code highlighting comes from the
 // page (see LiveOptions), so this bundle does not repeat highlight.js.
-import { EditorSelection, EditorState, StateField, type Extension, type Range } from '@codemirror/state'
+import { EditorSelection, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, drawSelection, keymap, type DecorationSet } from '@codemirror/view'
 import { cursorLineDown, cursorLineUp, defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
@@ -30,7 +30,8 @@ export type LiveEditor = {
   destroy(): void
 }
 
-type DecoOptions = Pick<LiveOptions, 'highlight'>
+type DecoOptions = { highlight?: LiveOptions['highlight'] }
+type Colors = { syntax: DecorationSet; code: DecorationSet }
 
 const MAX_DECORATED = 400_000 // characters; a bigger block stays plain so typing stays fast
 
@@ -70,12 +71,13 @@ const frontMatterEnd = (text: string): number => {
 }
 
 /** The colors and line styles the editor adds on top of the plain text. Exported for tests. */
-export function buildDecorations(state: EditorState, options: DecoOptions): DecorationSet {
+export function buildDecorations(state: EditorState, options: DecoOptions): Colors {
   const doc = state.doc
   if (doc.length > MAX_DECORATED) {
-    return Decoration.none
+    return { syntax: Decoration.none, code: Decoration.none }
   }
   const items: Range<Decoration>[] = []
+  const codeItems: Range<Decoration>[] = []
   const lineClasses = new Map<number, Set<string>>() // line start -> classes, so each line gets one decoration
   const addLine = (pos: number, cls: string): void => {
     const start = doc.lineAt(pos).from
@@ -141,14 +143,14 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Deco
             }
             let spans: ReturnType<typeof htmlToRanges> = null
             try {
-              spans = htmlToRanges(options.highlight(code, lang))
+              spans = options.highlight ? htmlToRanges(options.highlight(code, lang)) : null
             } catch {
               spans = null
             }
             // Only trust the colors when they line up with the code character for character.
             if (spans && spans.every((s) => s.to <= code.length)) {
               for (const s of spans) {
-                mark(text.from + s.from, text.from + s.to, s.cls)
+                codeItems.push(Decoration.mark({ class: s.cls }).range(text.from + s.from, text.from + s.to))
               }
             }
           }
@@ -245,15 +247,31 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Deco
   for (const [start, classes] of lineClasses) {
     items.push(Decoration.line({ class: [...classes].join(' ') }).range(start))
   }
-  return Decoration.set(items, true)
+  return { syntax: Decoration.set(items, true), code: Decoration.set(codeItems, true) }
 }
 
-const colorField = (options: DecoOptions): StateField<DecorationSet> =>
-  StateField.define<DecorationSet>({
-    create: (state) => buildDecorations(state, options),
-    update: (value, tr) =>
-      tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? buildDecorations(tr.state, options) : value,
-    provide: (field) => EditorView.decorations.from(field)
+export const refreshCodeColors = StateEffect.define<null>()
+
+export const colorField = (options: DecoOptions): StateField<Colors & { pending: boolean }> =>
+  StateField.define<Colors & { pending: boolean }>({
+    create: (state) => ({ ...buildDecorations(state, options), pending: false }),
+    update(value, tr) {
+      const refresh = tr.effects.some((e) => e.is(refreshCodeColors))
+      if (!tr.docChanged && !refresh && syntaxTree(tr.state) === syntaxTree(tr.startState)) return value
+      if (tr.state.doc.length > MAX_DECORATED) {
+        return { syntax: Decoration.none, code: Decoration.none, pending: false }
+      }
+      const pending = tr.docChanged || (value.pending && !refresh)
+      if (pending) {
+        // Keep existing code colors aligned with edits; only the cheap Markdown styles rebuild.
+        return { syntax: buildDecorations(tr.state, {}).syntax, code: value.code.map(tr.changes), pending: true }
+      }
+      return { ...buildDecorations(tr.state, options), pending: false }
+    },
+    provide: (field) => [
+      EditorView.decorations.from(field, (value) => value.syntax),
+      EditorView.decorations.from(field, (value) => value.code)
+    ]
   })
 
 // ---------------------------------------------------------------- commands
@@ -387,6 +405,7 @@ const pasteLink = (event: ClipboardEvent, view: EditorView): boolean => {
 // ---------------------------------------------------------------- the editor
 
 export function createLive(parent: HTMLElement, options: LiveOptions): LiveEditor {
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined
   const linkAt = (view: EditorView, event: MouseEvent): string | null => {
     const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
     if (pos === null) {
@@ -448,6 +467,10 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     ]),
     EditorView.updateListener.of((update) => {
       if (update.docChanged) {
+        clearTimeout(highlightTimer)
+        highlightTimer = setTimeout(() => {
+          update.view.dispatch({ effects: refreshCodeColors.of(null) })
+        }, 120)
         options.onChange(update.state.doc.toString())
       }
     }),
@@ -473,6 +496,9 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     setCursor(pos) {
       view.dispatch({ selection: { anchor: Math.max(0, Math.min(pos, view.state.doc.length)) } })
     },
-    destroy: () => view.destroy()
+    destroy: () => {
+      clearTimeout(highlightTimer)
+      view.destroy()
+    }
   }
 }

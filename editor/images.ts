@@ -14,8 +14,8 @@ type Where = { files: string[]; root: string | null }
 type Request = (name: string, input: Record<string, unknown>) => Promise<unknown>
 
 // A file shown in the last few seconds is reused as is; after that the worker is asked whether it
-// changed (same etag: keep it), so an image someone rewrites shows up on the next redraw. A web
-// image is kept for as long as the page is open: asking again would download it again.
+// changed (same etag: keep it), so an image someone rewrites shows up on the next redraw. Web
+// images still used by the page are reused, so redraws do not download them again.
 const RECHECK_MS = 4000
 // A picture that could not be found is asked about again after this long, not on every redraw.
 const RETRY_MS = 15_000
@@ -38,6 +38,8 @@ const decode = (data: string) => {
 }
 
 export type ImageLoader = {
+  /** Keep the images used by the page; release the rest, including unfinished requests. */
+  retain(sources: Iterable<string>): void
   /** The picture for `src` when one is already here; it may be rechecked by `load`. */
   cached(src: string): string | null
   /** A blob: URL for `src`, or null when the worker cannot find it. */
@@ -51,13 +53,34 @@ export function createImageLoader(deps: {
   now?: () => number
   createUrl?: (blob: Blob) => string
   revokeUrl?: (url: string) => void
+  maxEntries?: number
+  maxTotalBytes?: number
 }): ImageLoader {
-  const { request, text, now = Date.now } = deps
+  const { request, text, now = Date.now, maxEntries = 64, maxTotalBytes = 64 * 1024 * 1024 } = deps
   const createUrl = deps.createUrl ?? ((blob: Blob) => URL.createObjectURL(blob))
   const revokeUrl = deps.revokeUrl ?? ((url: string) => URL.revokeObjectURL(url))
-  const entries = new Map<string, { url: string; etag: string; checkedAt: number }>()
+  const entries = new Map<string, { url: string; etag: string; checkedAt: number; size: number }>()
   const misses = new Map<string, number>()
-  const pending = new Map<string, Promise<string | null>>()
+  type Job = { cancelled: boolean; promise: Promise<string | null> }
+  const pending = new Map<string, Job>()
+  let retained: Set<string> | null = null
+  let totalBytes = 0
+
+  const forget = (src: string): void => {
+    const entry = entries.get(src)
+    if (entry) {
+      entries.delete(src)
+      totalBytes -= entry.size
+      revokeUrl(entry.url)
+    }
+  }
+  const trim = (keep: string): void => {
+    for (const src of entries.keys()) {
+      if (entries.size <= maxEntries && totalBytes <= maxTotalBytes) break
+      // Displayed pictures stay valid; their memory is released when they leave the page.
+      if (src !== keep && !retained?.has(src)) forget(src)
+    }
+  }
 
   let where: Where | null = null
   let whereAt = 0
@@ -99,16 +122,23 @@ export function createImageLoader(deps: {
     }
   }
 
-  const fetchImage = async (src: string): Promise<string | null> => {
+  const fetchImage = async (src: string, wanted: () => boolean): Promise<string | null> => {
+    if (!wanted()) return null
     const previous = entries.get(src)
     const base = { src, ...(isRemote(src) ? { files: [], root: null } : await locate()) }
+    if (!wanted()) return null
     const ask = async (offset: number, etag: string | null): Promise<Answer> =>
       ((await request('colorize.image', { ...base, offset, etag })) as Answer | null) ?? { status: 'missing' }
 
-    const first = await ask(0, previous?.etag ?? null)
+    let first = await ask(0, previous?.etag ?? null)
+    if (!wanted()) return null
     if (first.status === 'unchanged' && previous) {
-      previous.checkedAt = now()
-      return previous.url
+      if (entries.get(src) === previous) {
+        previous.checkedAt = now()
+        return previous.url
+      }
+      first = await ask(0, null) // the old cache entry was evicted while this request was in flight
+      if (!wanted()) return null
     }
     if (first.status !== 'data') {
       return null
@@ -118,6 +148,7 @@ export function createImageLoader(deps: {
     let done = first.done
     while (!done && received < first.size) {
       const next = await ask(received, null)
+      if (!wanted()) return null
       if (next.status !== 'data' || next.etag !== first.etag) {
         return null // the file changed between chunks; the next redraw starts over
       }
@@ -129,34 +160,61 @@ export function createImageLoader(deps: {
       received += chunk.length
       done = next.done
     }
+    if (received !== first.size || !done) return null
     const url = createUrl(new Blob(chunks, { type: first.mime }))
-    entries.set(src, { url, etag: first.etag, checkedAt: now() })
-    if (previous) {
-      setTimeout(() => revokeUrl(previous.url), REVOKE_MS)
+    const replaced = entries.get(src)
+    totalBytes += received - (replaced?.size ?? 0)
+    entries.delete(src)
+    entries.set(src, { url, etag: first.etag, checkedAt: now(), size: received })
+    trim(src)
+    if (replaced) {
+      setTimeout(() => revokeUrl(replaced.url), REVOKE_MS)
     }
     return url
   }
 
   return {
+    retain(sources) {
+      retained = new Set(sources)
+      for (const src of entries.keys()) {
+        if (!retained.has(src)) forget(src)
+      }
+      for (const src of misses.keys()) {
+        if (!retained.has(src)) misses.delete(src)
+      }
+      for (const [src, job] of pending) {
+        if (!retained.has(src)) {
+          job.cancelled = true
+          pending.delete(src)
+        }
+      }
+    },
     cached: (src) => entries.get(src)?.url ?? null,
     load(src) {
+      if (retained && !retained.has(src)) return Promise.resolve(null)
       const entry = entries.get(src)
       if (entry && (isRemote(src) || now() - entry.checkedAt < RECHECK_MS)) {
+        entries.delete(src)
+        entries.set(src, entry) // most recently used last
         return Promise.resolve(entry.url)
       }
       const missed = misses.get(src)
       if (!entry && missed !== undefined && now() - missed < RETRY_MS) {
         return Promise.resolve(null)
       }
-      let p = pending.get(src)
-      if (!p) {
-        p = queued(() => fetchImage(src))
+      let job = pending.get(src)
+      if (!job) {
+        const added: Job = { cancelled: false, promise: Promise.resolve(null) }
+        added.promise = queued(() => fetchImage(src, () => !added.cancelled))
           .catch(() => null)
           .then((url) => {
+            if (added.cancelled) return null
             if (url === null) {
               const gone = entries.get(src)
               entries.delete(src)
+              if (gone) totalBytes -= gone.size
               misses.set(src, now())
+              if (misses.size > maxEntries) misses.delete(misses.keys().next().value!)
               if (gone) {
                 setTimeout(() => revokeUrl(gone.url), REVOKE_MS)
               }
@@ -165,10 +223,13 @@ export function createImageLoader(deps: {
             }
             return url
           })
-          .finally(() => pending.delete(src))
-        pending.set(src, p)
+          .finally(() => {
+            if (pending.get(src) === added) pending.delete(src)
+          })
+        pending.set(src, added)
+        job = added
       }
-      return p
+      return job.promise
     }
   }
 }
@@ -183,6 +244,7 @@ const pictureFor = (placeholder: HTMLElement, url: string): { el: HTMLElement; i
   const img = document.createElement('img')
   img.className = badge ? 'md-img badge-img' : 'md-img'
   img.alt = alt
+  img.dataset.img = placeholder.dataset.img ?? ''
   // As attributes, the way GitHub draws them: with a width the height follows the picture's shape
   // (.md-img has height: auto), so a narrow page shrinks it without stretching it. A height alone
   // is a style, since height: auto would ignore the attribute.
@@ -213,6 +275,12 @@ const pictureFor = (placeholder: HTMLElement, url: string): { el: HTMLElement; i
 
 /** Swaps every image placeholder under `root` for its picture as it arrives. */
 export function showImages(root: HTMLElement, loader: ImageLoader): void {
+  loader.retain(Array.from(root.querySelectorAll<HTMLElement>('[data-img]'), (node) => node.dataset.img ?? ''))
+  // A block restored after editing can hold an older URL for an image that was reloaded meanwhile.
+  for (const img of root.querySelectorAll<HTMLImageElement>('img.md-img[data-img]')) {
+    const url = loader.cached(img.dataset.img ?? '')
+    if (url && img.getAttribute('src') !== url) img.src = url
+  }
   for (const placeholder of root.querySelectorAll<HTMLElement>('.img-ph[data-img], .badge[data-img]')) {
     const src = placeholder.dataset.img ?? ''
     if (!src || placeholder.dataset.imgWait) {

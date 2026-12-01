@@ -323,7 +323,7 @@ const renderMath = (tex: string, display: boolean, inParagraph = false): string 
       output: 'htmlAndMathml'
     })
     if (!display) {
-      return `<span class="math-inline">${out}</span>`
+      return out
     }
     // $$…$$ inside a sentence: a <div> there would end the paragraph, so the same box as a <span>.
     return inParagraph ? `<span class="math-block">${out}</span>` : `<div class="math-block">${out}</div>\n`
@@ -447,7 +447,7 @@ const scanNotes = (text: string): Notes => {
 
 type NoteDef = Tokens.Generic & { label: string }
 
-const footnoteExtensions = (notes: Notes): TokenizerAndRendererExtension[] => [
+const footnoteExtensions = (notes: Notes): TokenizerAndRendererExtension[] => notes.number.size === 0 ? [] : [
   {
     name: 'footnoteRef',
     level: 'inline',
@@ -599,7 +599,7 @@ const propValue = (raw: string): string => {
 
 const frontMatterHtml = (yamlText: string): string => {
   const props = parseProps(yamlText)
-  const head = '<div class="code-head"><span class="code-lang">front matter</span></div>'
+  const head = '<div class="code-head"><span>front matter</span></div>'
   if (!props) {
     return `<div class="codeblock frontmatter">${head}<pre><code class="hljs">${highlight(yamlText, 'yaml')}</code></pre></div>\n`
   }
@@ -613,7 +613,7 @@ const frontMatterHtml = (yamlText: string): string => {
       return `<div class="prop"><dt>${escapeHtml(p.key)}</dt><dd>${value}</dd></div>`
     })
     .join('')
-  return `<div class="codeblock frontmatter compact"><dl class="props" title="front matter">${rows}</dl></div>\n`
+  return `<div class="codeblock frontmatter"><dl class="props" title="front matter">${rows}</dl></div>\n`
 }
 
 // ---- main ----
@@ -637,7 +637,7 @@ const plainText = (tokens: Token[]): string =>
 
 type MarkedPage = { md: Marked; addHeading: (tokens: Token[], depth: number) => string }
 
-const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, notes: Notes): MarkedPage => {
+const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, notes: Notes, source: string): MarkedPage => {
   const md = new Marked({ gfm: true, breaks: false })
   // GitHub's anchors (as github-slugger makes them): lower case, only letters, marks, digits, "_",
   // "-" and spaces kept, and each space a "-", so "Foo & Bar" is #foo--bar, "🚀 Launch" is #-launch
@@ -660,7 +660,12 @@ const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, no
     toc.push({ depth, text: plain.replace(/\s+/g, ' ').trim(), id })
     return id
   }
-  md.use({ extensions: [mathBlock, mathInline, markInline, emojiInline, ...footnoteExtensions(notes)] })
+  // Block-extension start hooks scan the remaining file, even when their syntax never appears.
+  md.use({ extensions: [
+    ...(source.includes('$$') ? [mathBlock] : []),
+    ...(source.includes('$') ? [mathInline] : []),
+    markInline, emojiInline, ...footnoteExtensions(notes)
+  ] })
   md.use({
     renderer: {
       heading({ tokens, depth }: Tokens.Heading): string {
@@ -676,7 +681,7 @@ const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, no
         if (/^mermaid$/i.test(info)) {
           // The editor draws the diagram after loading; until then (or if it fails) the source shows.
           return (
-            `<div class="codeblock diagram-block"><div class="code-head"><span class="code-lang">mermaid</span>` +
+            `<div class="codeblock"><div class="code-head"><span>mermaid</span>` +
             `<button class="copy" type="button">Copy</button></div>` +
             `<div class="diagram" data-src="${escapeHtml(text)}"><pre><code class="hljs">${escapeHtml(text)}</code></pre></div></div>\n`
           )
@@ -686,7 +691,7 @@ const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, no
         const tree = isTree(text) ? ' tree-block' : ''
         const shown = kind === ' mdx-module' ? 'mdx · import / export' : kind ? 'mdx · component' : label
         return (
-          `<div class="codeblock${kind}${tree}"><div class="code-head"><span class="code-lang">${escapeHtml(shown)}</span>` +
+          `<div class="codeblock${kind}${tree}"><div class="code-head"><span>${escapeHtml(shown)}</span>` +
           `<button class="copy" type="button">Copy</button></div>` +
           `<pre><code class="hljs">${highlight(text.replace(/\n$/, ''), kind === ' mdx-jsx' ? 'xml' : info)}</code></pre></div>\n`
         )
@@ -723,7 +728,7 @@ const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, no
           if (!block) {
             return `<code class="ic">${escapeHtml(text)}</code>` // a component inside a sentence stays in it
           }
-          return `<div class="codeblock mdx-jsx"><div class="code-head"><span class="code-lang">jsx</span></div><pre><code class="hljs">${highlight(text.replace(/\n+$/, ''), 'xml')}</code></pre></div>\n`
+          return `<div class="codeblock mdx-jsx"><div class="code-head"><span>jsx</span></div><pre><code class="hljs">${highlight(text.replace(/\n+$/, ''), 'xml')}</code></pre></div>\n`
         }
         return cleanHtml(text)
       },
@@ -909,7 +914,7 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
   const mdx = options.mdx === true
   const text = source.replace(/\r\n?/g, '\n')
   const toc: TocEntry[] = []
-  const { md, addHeading } = makeMarked(toc, new Map(), mdx, scanNotes(text))
+  const { md, addHeading } = makeMarked(toc, new Map(), mdx, scanNotes(text), text)
   const blocks: Block[] = []
   const front = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text)
   let base = 0
