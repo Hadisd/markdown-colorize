@@ -8,6 +8,7 @@ import { cursorLineDown, cursorLineUp, defaultKeymap, history, historyKeymap, in
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
+import { isTree } from './tree'
 
 export type LiveOptions = {
   doc: string
@@ -135,6 +136,9 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Deco
             const info = n.node.getChild('CodeInfo')
             const lang = info ? state.sliceDoc(info.from, info.to).trim().split(/[\s{]/)[0] : ''
             const code = state.sliceDoc(text.from, text.to)
+            if (isTree(code)) {
+              addLines(from, to, 'cm-tree')
+            }
             let spans: ReturnType<typeof htmlToRanges> = null
             try {
               spans = htmlToRanges(options.highlight(code, lang))

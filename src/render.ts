@@ -30,6 +30,7 @@ import typescript from 'highlight.js/lib/languages/typescript'
 import xml from 'highlight.js/lib/languages/xml'
 import yaml from 'highlight.js/lib/languages/yaml'
 import { EMOJI } from './emoji'
+import { isTree } from './tree'
 
 const LANGS: Record<string, Parameters<typeof hljs.registerLanguage>[1]> = {
   bash, c, cpp, csharp, css, diff, dockerfile, go, ini, java, javascript, json, kotlin,
@@ -682,9 +683,10 @@ const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, no
         }
         const label = info.split(/\s+/)[0] || 'text'
         const kind = /\bmdx-module\b/.test(info) ? ' mdx-module' : /\bmdx-jsx\b/.test(info) ? ' mdx-jsx' : ''
+        const tree = isTree(text) ? ' tree-block' : ''
         const shown = kind === ' mdx-module' ? 'mdx · import / export' : kind ? 'mdx · component' : label
         return (
-          `<div class="codeblock${kind}"><div class="code-head"><span class="code-lang">${escapeHtml(shown)}</span>` +
+          `<div class="codeblock${kind}${tree}"><div class="code-head"><span class="code-lang">${escapeHtml(shown)}</span>` +
           `<button class="copy" type="button">Copy</button></div>` +
           `<pre><code class="hljs">${highlight(text.replace(/\n$/, ''), kind === ' mdx-jsx' ? 'xml' : info)}</code></pre></div>\n`
         )

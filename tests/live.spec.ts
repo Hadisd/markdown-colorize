@@ -62,6 +62,15 @@ test('fenced code takes its colors from the highlighter, character for character
   assert.ok(has(f, (x) => x.cls.includes('cm-codeblock')))
 })
 
+test('directory tree lines are compact while editing', () => {
+  const tree = '```text\nrepo/\n├── src/\n│   └── app.ts\n└── README.md\n```'
+  const found = decorate(tree)
+  const lines = found.filter((x) => x.point && x.cls.includes('cm-tree'))
+  assert.equal(lines.length, tree.split('\n').length)
+  assert.ok(lines.every((x) => x.cls.includes('cm-codeblock')))
+  assert.ok(!has(decorate(DOC), (x) => x.cls.includes('cm-tree')))
+})
+
 test('a badge keeps both its link and its picture styled', () => {
   const doc = '[![python](https://img.shields.io/badge/p-1-blue.svg)](https://x.y)'
   const f = decorate(doc)

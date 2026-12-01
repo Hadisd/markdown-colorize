@@ -174,6 +174,9 @@ tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--fg) 3%, trans
 .copy:hover { color: var(--fg); background: var(--line); }
 pre { margin: 0; padding: 12px 14px; overflow-x: auto; }
 pre code { font-family: var(--md-code-font, ui-monospace, "SF Mono", Menlo, Consolas, monospace); font-size: calc(var(--md-size, 15px) * .87); line-height: 1.6; color: var(--fg); background: none; }
+.tree-block pre { font-family: var(--md-code-font, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-size: calc(var(--md-size, 15px) * .87); line-height: 1.2; }
+.tree-block pre code { font: inherit; }
 .frontmatter { border-left: 3px solid var(--yellow); } .mdx-module { border-left: 3px solid var(--lav); } .mdx-jsx { border-left: 3px solid var(--pink); }
 
 .hljs-keyword, .hljs-selector-tag, .hljs-doctag, .hljs-template-tag { color: var(--pink); font-style: italic; }
@@ -290,6 +293,7 @@ a:has(.badge) { text-decoration: none; }
 .cm-quote { border-left: 3px solid var(--lav); background: color-mix(in srgb, var(--lav) 7%, transparent); color: var(--dim); padding-left: 1em !important; }
 .cm-codeblock { background: var(--code-bg); font-family: var(--md-code-font, ui-monospace, monospace); font-size: calc(var(--md-size, 15px) * .87);
   line-height: 1.6; padding: 0 14px !important; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+.cm-codeblock.cm-tree { line-height: 1.2; }
 .cm-codetop { border-top: 1px solid var(--line); border-radius: 8px 8px 0 0; }
 .cm-codebottom { border-bottom: 1px solid var(--line); border-radius: 0 0 8px 8px; }
 .cm-codefence { color: var(--dim); font-size: .8em; }

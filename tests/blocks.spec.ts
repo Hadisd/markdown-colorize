@@ -46,6 +46,18 @@ test('math and diagram blocks stay whole', () => {
   assert.match(blocks[1].html, /data-src=/)
 })
 
+test('directory trees get compact spacing without changing their text', () => {
+  const tree = 'repo/\n├── src/\n│   └── app.ts\n└── README.md'
+  for (const language of ['', 'text', 'bash']) {
+    const block = renderBlocks('```' + language + '\n' + tree + '\n```').blocks[0]
+    assert.match(block.html, /class="codeblock tree-block"/)
+    assert.match(block.html, /repo\//)
+    assert.match(block.html, /│   └── app\.ts/)
+  }
+  const ordinary = renderBlocks('```js\nconsole.log("├── src/")\n```').blocks[0]
+  assert.doesNotMatch(ordinary.html, /tree-block/)
+})
+
 test('Windows line endings are normalized, and offsets follow the normalized text', () => {
   const text = '# A\r\n\r\nB\r\n'
   const normalized = text.replace(/\r\n/g, '\n')
