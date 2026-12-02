@@ -10,7 +10,7 @@
   "icon": "images/icon.png",
   "cover": {
     "path": "images/cover.png",
-    "alt": "Markdown Colorize preview: a README with a pink title, colored badges, a tagline and highlighted code, with Source and Colorized tabs."
+    "alt": "Markdown Colorize: a README with colored headings, badges, tasks and math, a code line open for editing, an icon toolbar and a headings outline."
   },
   "engines": {
     "orca": ">=1.4.248"
