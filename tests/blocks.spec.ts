@@ -3,7 +3,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
-import { renderBlocks } from '../src/render.ts'
+import { countBlockWords, listItemRanges, renderBlocks } from '../src/render.ts'
+import { fitsReplacement } from '../editor/blockRanges.ts'
+import { codeIndentOf } from '../editor/partialEdit.ts'
 
 const slices = (text: string, mdx = false): string[] =>
   renderBlocks(text, { mdx }).blocks.map((b) => text.slice(b.from, b.to))
@@ -240,12 +242,42 @@ test('MDX: a component inside a sentence stays in it, and a fence inside a compo
   assert.match(blocks[0].html, /```js\nconst a = 1\n```\n.*Tabs/)
 })
 
-test('metaOnly gives the same outline, words and definitions as a full render', () => {
-  const text = '# A [x]\n\nSee [one][x] and [Two].\n\n> ## Quoted\n\n- item\n  ### In list\n\n[x]: /x\n[two]: /two\n  "title"\n'
+test('metaOnly gives the same block ranges, outline, words and definitions as a full render', () => {
+  const text = '---\ntitle: Example\n---\n\n# A [x]\n\nSee [one][x] and [Two].\n\n> Quoted setext\n> -------------\n\n- item\n  ### In list\n\n[x]: /x\n[two]: /two\n  "title"\n'
   const full = renderBlocks(text)
   const meta = renderBlocks(text, { metaOnly: true })
+  assert.deepEqual(meta.toc.map((h) => h.id), ['a-x', 'quoted-setext', 'in-list'])
   assert.deepEqual([meta.toc, meta.words, meta.definitions], [full.toc, full.words, full.definitions])
-  assert.equal(meta.blocks.filter((b) => !b.html.includes('link-defs')).length, 0)
+  assert.deepEqual(meta.blocks, full.blocks.map((b) => ({ from: b.from, to: b.to, html: '' })))
+})
+
+test('block replacements require a page redraw if the edit joins neighboring blocks', () => {
+  const check = (before: string, edit: string, after: string): boolean => {
+    const metadata = renderBlocks(before + edit + after, { metaOnly: true })
+    const local = renderBlocks(edit).blocks
+    return fitsReplacement(metadata.blocks, before.length, before.length + edit.length, local)
+  }
+  assert.equal(check('', '```js\nconst x = 1;', '\n\nNext paragraph.'), false)
+  assert.equal(check('- First\n\n', '', '\n\n- Second'), false)
+  assert.equal(check('Before\n\n', 'Edited text.', '\n\nAfter'), true)
+})
+
+test('editing the word count accounts for words that join across the edited block', () => {
+  const count = countBlockWords('Earlier words\n東京', '도시\nLater words')
+  assert.equal(count(''), 5)
+  assert.equal(count(' middle '), 7)
+  assert.equal(count('-part\nnew-'), 6)
+  assert.equal(count(''), 5)
+})
+
+test('list item ranges keep nested indentation and exclude separators between items', () => {
+  const text = '3. First\n   - Nested\n     - Deep\n   - Other\n\n4. Second\n\n   Continuation'
+  const items = (ranges: ReturnType<typeof listItemRanges>) => ranges.map(({ from, to }) => text.slice(from, to))
+  const parent = { item: 0, list: 0 }
+  assert.deepEqual(items(listItemRanges(text)), ['3. First\n   - Nested\n     - Deep\n   - Other', '4. Second\n\n   Continuation'])
+  assert.deepEqual(items(listItemRanges(text, [parent])), ['   - Nested\n     - Deep', '   - Other'])
+  assert.deepEqual(items(listItemRanges(text, [parent, parent])), ['     - Deep'])
+  assert.deepEqual(listItemRanges('- - Child', [parent]), [{ from: 2, to: 9 }])
 })
 
 test('a block gets only the reference definitions it uses, and its links still work', () => {
@@ -253,4 +285,59 @@ test('a block gets only the reference definitions it uses, and its links still w
   const html = renderBlocks('Go [here][b  C] or [a].', { definitions }).blocks[0].html
   assert.match(html, /href="\/bc"/)
   assert.match(html, /href="\/a"/)
+})
+
+test('the word count while editing leaves out front matter, as the page does', () => {
+  const doc = (before: string, block: string, after: string) => renderBlocks(before + block + after).words
+  const cases: [string, string, string][] = [
+    ['---\ntitle: Many words in here\n---\n\nIntro text\n\n', 'Edited block', '\n\nOutro'],
+    ['', '---\ntitle: Many words here\n---', '\n\nBody text'],
+    ['', 'Plain first block', '\n\nBody text'],
+    ['---\ntitle: x\n', 'still front', '\n---\n\nBody'],
+    ['', '---', '\n\nNot front matter']
+  ]
+  for (const [before, block, after] of cases) {
+    assert.equal(countBlockWords(before, after)(block), doc(before, block, after), JSON.stringify(before + block + after))
+  }
+  // Typing the front matter's opening line in the first block changes what counts.
+  const after = '\ntitle: Hidden words\n---\n\nBody'
+  const count = countBlockWords('', after)
+  assert.equal(count('Intro'), doc('', 'Intro', after))
+  assert.equal(count('---'), doc('', '---', after))
+  assert.equal(count('---'), 1)
+})
+
+test('a code line indents with the indentation its code block uses', () => {
+  assert.equal(codeIndentOf('def f():\n    return 1\n'), '    ')
+  assert.equal(codeIndentOf('if (a) {\n  b()\n    c()\n}'), '  ')
+  assert.equal(codeIndentOf('func f() {\n\treturn\n}'), '\t')
+  assert.equal(codeIndentOf('/**\n * doc\n */\nx'), '  ')
+  assert.equal(codeIndentOf('flat'), '  ')
+})
+
+test('cached blocks draw the same as fresh ones, and heading ids and notes stay numbered per page', () => {
+  const text = '# Intro\n\nSome *text* with $x$ and `# not a heading`.\n\n# Intro\n\n- item\n  # Intro\n\nA note[^n].\n\n[^n]: The note.\n\n```sh\n# comment\n```\n'
+  const first = renderBlocks(text)
+  assert.deepEqual(renderBlocks(text), first)
+  // The same blocks in another page: headings are numbered for that page, not taken from the cache.
+  const other = renderBlocks('# Intro\n\n' + text)
+  assert.deepEqual(other.toc.map((h) => h.id), ['intro', 'intro-1', 'intro-2', 'intro-3'])
+  assert.match(other.blocks[other.blocks.length - 1].html, /# comment/)
+  // A page without $ draws the same text without math.
+  assert.notEqual(renderBlocks('Price $5 and $6.').blocks[0].html, renderBlocks('Price 5 and 6.').blocks[0].html)
+})
+
+test('the outline pass finds every heading a full render draws, also in lists, quotes, tasks and notes', () => {
+  const cases = [
+    '# A\n\nText with # inside and a [link](#a).\n\n```sh\n# comment\n```\n\nSetext\n======\n\nOther\n-----',
+    '- item\n  # In item\n- [ ] # In task\n- [x] ## Done task\n\n1) ### Numbered\n\n> # Quoted\n>\n> - ## Quoted item',
+    'Note[^1].\n\n[^1]: # In a note\n\n> [!NOTE]\n> ## In a callout',
+    '   # Indented\n\n<details>\n\n## In details\n\n</details>\n\n#NotAHeading\n\n# Same\n\n# Same'
+  ]
+  for (const text of cases) {
+    const ids = (r: ReturnType<typeof renderBlocks>) => r.toc.map((h) => `${h.depth}:${h.id}`)
+    const full = renderBlocks(text)
+    assert.deepEqual(ids(renderBlocks(text, { metaOnly: true })), ids(full), text)
+    assert.deepEqual(ids(renderBlocks(text, { metaOnly: true })), ids(full), 'from the heading cache: ' + text)
+  }
 })

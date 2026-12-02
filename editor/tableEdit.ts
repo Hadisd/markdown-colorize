@@ -18,6 +18,8 @@ export type TableEditing = {
   drop(): void
   /** A table is being edited. */
   busy(): boolean
+  /** The block's current source range, including any table edit still in progress. */
+  sourceRange(blk: HTMLElement): { from: number; to: number }
 }
 
 export function mountTableEditing(o: {
@@ -293,6 +295,16 @@ export function mountTableEditing(o: {
     },
     finish,
     busy: () => s !== null,
+    sourceRange(blk) {
+      const from = Number(blk.dataset.from)
+      const to = Number(blk.dataset.to)
+      if (!s) return { from, to }
+      const oldEnd = Number(s.blk.dataset.to)
+      const newEnd = s.from + s.length
+      if (s.blk === blk) return { from, to: newEnd }
+      const delta = from >= oldEnd ? newEnd - oldEnd : 0
+      return { from: from + delta, to: to + delta }
+    },
     drop() {
       closeMenu()
       s = null

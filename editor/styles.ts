@@ -5,8 +5,18 @@
 export const CSS = `
 :root {
   --bg: var(--orca-background); --fg: var(--orca-foreground);
-  --pink: #f68a9b; --orange: #fba46f; --yellow: #cfca7c; --green: #c8ee98;
-  --cyan: #a6dbe6; --blue: #aab8f2; --lav: #cbaee3; --mint: #b3e4cb;
+  /* The vivid palette. Dim (the default without .vivid) mixes each color with the text color. */
+  --v-pink: #ff6b8b; --v-orange: #ff9a4d; --v-yellow: #ffd24d; --v-green: #9be564;
+  --v-cyan: #4dd6f0; --v-blue: #7c9cff; --v-lav: #b78bff; --v-mint: #5eead4;
+  --soft: 45%;
+  --pink: color-mix(in oklab, var(--v-pink) var(--soft), var(--fg));
+  --orange: color-mix(in oklab, var(--v-orange) var(--soft), var(--fg));
+  --yellow: color-mix(in oklab, var(--v-yellow) var(--soft), var(--fg));
+  --green: color-mix(in oklab, var(--v-green) var(--soft), var(--fg));
+  --cyan: color-mix(in oklab, var(--v-cyan) var(--soft), var(--fg));
+  --blue: color-mix(in oklab, var(--v-blue) var(--soft), var(--fg));
+  --lav: color-mix(in oklab, var(--v-lav) var(--soft), var(--fg));
+  --mint: color-mix(in oklab, var(--v-mint) var(--soft), var(--fg));
   --dim: color-mix(in srgb, var(--fg) 68%, var(--bg));
   --code-bg: color-mix(in srgb, var(--fg) 6%, var(--bg));
   --line: color-mix(in srgb, var(--fg) 16%, var(--bg));
@@ -14,17 +24,15 @@ export const CSS = `
   --scroll-thumb-hover: color-mix(in srgb, var(--fg) 46%, transparent);
   --scroll-thumb-active: color-mix(in srgb, var(--lav) 72%, transparent);
 }
-/* Pastel on light surfaces needs darker ink to stay readable. */
+/* Light surfaces need darker ink to stay readable; mixed with dark text, a color muddies sooner. */
 :root.mode-light {
-  --pink: #c0304f; --orange: #b45309; --yellow: #8a6d00; --green: #3f7d1a;
-  --cyan: #0e7490; --blue: #3b5bdb; --lav: #7c3aed; --mint: #0f766e;
+  --v-pink: #d6003f; --v-orange: #c2410c; --v-yellow: #946200; --v-green: #2f7d00;
+  --v-cyan: #0369a1; --v-blue: #1d4ed8; --v-lav: #6d28d9; --v-mint: #047857;
+  --soft: 60%;
 }
-:root.vivid { --pink: #ff6b8b; --orange: #ff9a4d; --yellow: #ffd24d; --green: #9be564;
-  --cyan: #4dd6f0; --blue: #7c9cff; --lav: #b78bff; --mint: #5eead4; }
-:root.vivid.mode-light { --pink: #d6003f; --orange: #c2410c; --yellow: #946200; --green: #2f7d00;
-  --cyan: #0369a1; --blue: #1d4ed8; --lav: #6d28d9; --mint: #047857; }
+:root.vivid { --soft: 100%; }
 
-/* "Dark" and "Light" in the toolbar override Orca's surfaces; "Auto" follows the active theme. */
+/* The theme button (or Settings) picks dark or light over Orca's surfaces; "Auto" follows the active theme. */
 :root.force-dark { --bg: #161823; --fg: #b4bcc2; color-scheme: dark; }
 :root.force-light { --bg: #fbfbfe; --fg: #2b2f3a; color-scheme: light; }
 
@@ -42,12 +50,6 @@ body { font-family: var(--md-text-font, ui-sans-serif, system-ui, -apple-system,
   border: 1px solid var(--line); border-radius: 6px; padding: 2px 9px; }
 #bar button:hover, #find button:hover { background: var(--code-bg); }
 #bar button.icon { padding: 4px 8px; display: inline-flex; align-items: center; }
-#bar .seg { display: inline-flex; }
-#bar .seg button { border-radius: 0; margin-left: -1px; position: relative; }
-#bar .seg button:hover { z-index: 1; }
-#bar .seg button[aria-pressed="true"] { z-index: 2; }
-#bar .seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
-#bar .seg button:last-child { border-radius: 0 6px 6px 0; }
 #main { display: flex; flex: 1; min-height: 0; }
 #scroll { flex: 1; overflow: auto; }
 #doc { max-width: var(--md-width, none); margin: 0 auto; padding: 22px 40px 80px; box-sizing: border-box; }
@@ -266,11 +268,19 @@ a:has(.badge) { text-decoration: none; }
 #doc.editable .blk:not(.editing):hover { background: color-mix(in srgb, var(--fg) 3.5%, transparent); cursor: text; }
 .blk.editing { outline: 1px solid color-mix(in srgb, var(--lav) 55%, transparent); background: color-mix(in srgb, var(--lav) 5%, transparent);
   padding: 4px 10px; margin: 8px -10px; border-radius: 8px; }
+.blk.editing-part { outline: none; background: none; padding: 0; margin: 0; }
+.code-line-editor { display: inline-block; width: 100%; vertical-align: top; white-space: normal;
+  line-height: 1.6; font-style: normal; font-weight: 400; }
+.tree-block .code-line-editor { line-height: 1.2; }
+.code-line-editor, .list-item-editor { outline: 1px solid color-mix(in srgb, var(--lav) 55%, transparent); border-radius: 4px; }
+.list-item-editor { list-style: none; }
+.codeblock:has(> .code-line-preview) > .code-head .copy { visibility: hidden; }
 .blk-empty .empty { margin-top: 8vh; }
 #doc.editable { min-height: 70vh; }
 .cm-editor { outline: none !important; background: transparent; color: var(--fg); }
 .cm-scroller { font-family: inherit; line-height: inherit; overflow: visible !important; }
 .cm-content { padding: 0 !important; font-family: var(--md-text-font, ui-sans-serif, system-ui, sans-serif); caret-color: var(--fg); }
+.code-line-editor .cm-content { font-family: var(--md-code-font, ui-monospace, monospace); font-size: calc(var(--md-size, 15px) * .87); }
 .cm-line { padding: 0 2px !important; }
 .cm-cursor, .cm-dropCursor { border-left: 2px solid var(--fg) !important; }
 .cm-selectionBackground { background: color-mix(in srgb, var(--lav) 28%, transparent) !important; }

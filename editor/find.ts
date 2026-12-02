@@ -2,6 +2,8 @@
 // highlight feature, so the text itself is never changed. Matches that span bold or link markup are
 // found too, because each block's text is searched as one string.
 
+import { icon } from './icon'
+
 type HighlightRegistry = { set(name: string, value: unknown): void; delete(name: string): void }
 const registry = (): HighlightRegistry | null => {
   const css = (globalThis as unknown as { CSS?: { highlights?: HighlightRegistry } }).CSS
@@ -85,9 +87,8 @@ export function mountFind(parts: {
     return node
   }
   const toggle = mk('button', { type: 'button', class: 'icon', title: 'Find in this file (Ctrl/Cmd+F)', 'aria-label': 'Find' })
-  // A magnifying glass drawn as SVG, so it looks the same with any font.
-  toggle.innerHTML =
-    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block"><circle cx="6.8" cy="6.8" r="4.3"/><path d="M10 10l3.8 3.8"/></svg>'
+  // A magnifying glass.
+  toggle.innerHTML = icon('<circle cx="6.8" cy="6.8" r="4.3"/><path d="M10 10l3.8 3.8"/>')
   const row = mk('div', { id: 'find', role: 'search' })
   const input = mk('input', { type: 'search', placeholder: 'Find', 'aria-label': 'Find in this file', spellcheck: 'false' })
   const count = mk('span', { class: 'count', 'aria-live': 'polite' })

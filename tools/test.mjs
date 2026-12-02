@@ -1,6 +1,6 @@
 // Bundles tests/*.spec.ts (they import CodeMirror) and runs them with Node's test runner.
 import { build } from 'esbuild'
-import { mkdtempSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -20,4 +20,5 @@ await build({
 const result = spawnSync(process.execPath, ['--test', ...files.map((f) => join(out, f.replace(/\.ts$/, '.mjs')))], {
   stdio: 'inherit'
 })
+rmSync(out, { recursive: true, force: true })
 process.exit(result.status ?? 1)

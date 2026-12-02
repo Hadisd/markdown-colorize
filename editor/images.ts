@@ -273,17 +273,28 @@ const pictureFor = (placeholder: HTMLElement, url: string): { el: HTMLElement; i
   return { el, img }
 }
 
-/** Swaps every image placeholder under `root` for its picture as it arrives. */
-export function showImages(root: HTMLElement, loader: ImageLoader): void {
+/** Swaps every image placeholder under `root` for its picture as it arrives. With `recheck` (a
+ *  redraw of the page), pictures already shown are asked for again too, so one rewritten on disk
+ *  appears even though a redraw keeps the blocks that did not change. */
+export function showImages(root: HTMLElement, loader: ImageLoader, recheck = false): void {
   loader.retain(Array.from(root.querySelectorAll<HTMLElement>('[data-img]'), (node) => node.dataset.img ?? ''))
   // A block restored after editing can hold an older URL for an image that was reloaded meanwhile.
   for (const img of root.querySelectorAll<HTMLImageElement>('img.md-img[data-img]')) {
-    const url = loader.cached(img.dataset.img ?? '')
+    const src = img.dataset.img ?? ''
+    const url = loader.cached(src)
     if (url && img.getAttribute('src') !== url) img.src = url
+    if (recheck && src) {
+      // A picture that is gone keeps its URL until it is revoked; the image's error handler then
+      // puts the placeholder back.
+      void loader.load(src).then((next) => {
+        if (next && img.isConnected && img.getAttribute('src') !== next) img.src = next
+      })
+    }
   }
   for (const placeholder of root.querySelectorAll<HTMLElement>('.img-ph[data-img], .badge[data-img]')) {
     const src = placeholder.dataset.img ?? ''
-    if (!src || placeholder.dataset.imgWait) {
+    // A redraw asks again for a placeholder it kept (its image was missing before, or went away).
+    if (!src || (placeholder.dataset.imgWait && !recheck)) {
       continue
     }
     placeholder.dataset.imgWait = '1'

@@ -15,12 +15,12 @@ A colorful, editable view for Markdown and MDX files. It adds a **Colorized** vi
 - **Images** from files next to the document (`./img/a.png`, `/docs/a.png` from the workspace root) and from the web, plus `<img>` tags with their `width`.
 - **Badges** from shields.io and similar: fixed badges are drawn as colored pills, live ones (build status, version) load the real badge.
 - **MDX:** `import`, `export` and JSX show as code; the Markdown around them stays Markdown.
-- **Click to edit:** click any block (a paragraph, heading, list, table or code block) and it turns into an editor showing that block's Markdown, in color. Click away or press Esc to see it formatted again. `Ctrl/Cmd+B` and `Ctrl/Cmd+I` toggle bold and italic, and `Ctrl/Cmd+click` opens a link.
+- **Click to edit:** click a code line or list item to edit just that part while the rest stays visible. Click a paragraph or heading to edit its Markdown. Focus a block and press Enter to edit the whole block. Click away or press Esc to see it formatted again. `Ctrl/Cmd+B` and `Ctrl/Cmd+I` toggle bold and italic in Markdown, and `Ctrl/Cmd+click` opens a link.
 - **Undo and redo** for the whole page (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` or the toolbar buttons): each editing session is one step. The steps are cleared if another tool changes the file.
 - **Keyboard:** Tab reaches the page, the arrow keys move between blocks, Enter edits the focused block, Esc leaves it, and the arrow keys carry on into the next block while editing. Tab indents a list item, and in a table it moves to the next cell (a new row after the last). Pasting a web address over selected text makes it a link.
 - **Find:** `Ctrl/Cmd+F` or the Find button searches the file, highlights every match, and steps through them with Enter and Shift+Enter.
 - **Outline** highlights the heading you are reading.
-- **Toolbar:** Outline, Auto/Dark/Light, Narrow and Dim. Full width and vivid colors are the defaults.
+- **Toolbar:** a sun/moon button that switches between the dark and light theme, Narrow (a text column between the page edges) and Dim (a half-filled drop, which mutes every color), and the outline button (a list icon) at the right end. Full width and vivid colors are the defaults. Until the theme button is clicked the page follows Orca's theme; set **Light or dark** back to Auto in Settings to follow it again.
 
 ## Use it
 

@@ -56,7 +56,7 @@ export type RenderOptions = {
   mdx?: boolean
   /** The file's link reference definitions, for a piece of it drawn on its own (one edited block). */
   definitions?: string
-  /** Only the outline, word count and definitions: no HTML is made, so math and code are not drawn. */
+  /** Return source ranges, outline, word count and definitions without generating HTML. */
   metaOnly?: boolean
 }
 
@@ -90,13 +90,38 @@ const resolveLang = (lang: string | undefined): string | null => {
   return name && hljs.getLanguage(name) ? name : null
 }
 
+// Preview redraws and the Live view often color the same fence. Limit retained source and HTML
+// together, so long editing sessions cannot build up an unbounded history of code versions.
+const MAX_HIGHLIGHT_CHARS = 4_000_000
+const MAX_HIGHLIGHTS = 256
+const highlights = new Map<string, string>()
+let highlightChars = 0
+
 const highlight = (code: string, lang: string | undefined): string => {
   const name = resolveLang(lang)
   if (!name) {
     return escapeHtml(code)
   }
+  const key = `${name}\n${code}`
+  const cached = highlights.get(key)
+  if (cached !== undefined) {
+    highlights.delete(key)
+    highlights.set(key, cached)
+    return cached
+  }
   try {
-    return hljs.highlight(code, { language: name, ignoreIllegals: true }).value
+    const html = hljs.highlight(code, { language: name, ignoreIllegals: true }).value
+    const size = key.length + html.length
+    if (size <= MAX_HIGHLIGHT_CHARS) {
+      for (const [oldKey, oldHtml] of highlights) {
+        if (highlightChars + size <= MAX_HIGHLIGHT_CHARS && highlights.size < MAX_HIGHLIGHTS) break
+        highlights.delete(oldKey)
+        highlightChars -= oldKey.length + oldHtml.length
+      }
+      highlights.set(key, html)
+      highlightChars += size
+    }
+    return html
   } catch {
     return escapeHtml(code)
   }
@@ -364,7 +389,11 @@ const mathBlock: TokenizerAndRendererExtension = {
   // Only where a whole block starts a line: stopping at any $$ would cut a sentence in two, and
   // "$$x$$" inside a sentence is mathInline's.
   start(src) {
-    for (let i = src.indexOf('\n$$'); i >= 0; i = src.indexOf('\n$$', i + 1)) {
+    // The first $$ is usually the block. If it is inline, skip straight to line starts.
+    const first = src.indexOf('$$', 1)
+    if (first < 0) return undefined
+    if (src[first - 1] === '\n' && MATH_BLOCK.test(src.slice(first))) return first
+    for (let i = src.indexOf('\n$$', first); i >= 0; i = src.indexOf('\n$$', i + 1)) {
       if (MATH_BLOCK.test(src.slice(i + 1))) {
         return i + 1
       }
@@ -423,6 +452,9 @@ const noteId = (label: string): string => label.replace(/[^\w-]/g, '_')
 
 /** Numbers the footnotes in the order they are first used. Needs the whole file, so it runs once up front. */
 const scanNotes = (text: string): Notes => {
+  const number = new Map<string, number>()
+  const seenRef = new Set<string>()
+  if (!text.includes('[^')) return { number, seenRef }
   const bare = text
     .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n {0,3}\1[`~]*[ \t]*(?=\n|(?![\s\S]))|(?![\s\S]))/gm, '')
     .replace(/`[^`\n]*`/g, '')
@@ -431,7 +463,6 @@ const scanNotes = (text: string): Notes => {
     defined.add(label)
     return ''
   })
-  const number = new Map<string, number>()
   for (const m of defs.matchAll(/\[\^([^\]\s]+)\]/g)) {
     if (defined.has(m[1]) && !number.has(m[1])) {
       number.set(m[1], number.size + 1)
@@ -442,10 +473,11 @@ const scanNotes = (text: string): Notes => {
       number.set(label, number.size + 1) // a note nobody points to still gets a number
     }
   }
-  return { number, seenRef: new Set() }
+  return { number, seenRef }
 }
 
 type NoteDef = Tokens.Generic & { label: string }
+const NOTE_START = /^\[\^[^\]\s]+\]:/gm
 
 const footnoteExtensions = (notes: Notes): TokenizerAndRendererExtension[] => notes.number.size === 0 ? [] : [
   {
@@ -470,7 +502,14 @@ const footnoteExtensions = (notes: Notes): TokenizerAndRendererExtension[] => no
   {
     name: 'footnoteDef',
     level: 'block',
-    start: (src) => src.match(/^\[\^[^\]\s]+\]:/m)?.index,
+    start(src) {
+      // A definition cannot start before the line with the first `]:`. Skip that prose
+      // with a literal search, even if there are note references spread throughout it.
+      const end = src.indexOf(']:')
+      if (end < 0) return undefined
+      NOTE_START.lastIndex = src.lastIndexOf('\n', end) + 1
+      return NOTE_START.exec(src)?.index
+    },
     tokenizer(src): NoteDef | undefined {
       // The first line, then any lines (blank ones allowed) indented by two spaces or a tab.
       const m = /^\[\^([^\]\s]+)\]:[ \t]*([^\n]*(?:\n(?:[ \t]*\n)*(?: {2,}|\t)[^\n]*)*)(?:\n|$)/.exec(src)
@@ -635,7 +674,7 @@ const plainText = (tokens: Token[]): string =>
     })
     .join('')
 
-type MarkedPage = { md: Marked; addHeading: (tokens: Token[], depth: number) => string }
+type MarkedPage = { md: Marked; addHeadingText: (plain: string, depth: number) => string }
 
 const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, notes: Notes, source: string): MarkedPage => {
   const md = new Marked({ gfm: true, breaks: false })
@@ -654,12 +693,12 @@ const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, no
     return id
   }
   /** Lists a heading in the outline and gives its id. */
-  const addHeading = (tokens: Token[], depth: number): string => {
-    const plain = plainText(tokens)
+  const addHeadingText = (plain: string, depth: number): string => {
     const id = slug(plain)
     toc.push({ depth, text: plain.replace(/\s+/g, ' ').trim(), id })
     return id
   }
+  const addHeading = (tokens: Token[], depth: number): string => addHeadingText(plainText(tokens), depth)
   // Block-extension start hooks scan the remaining file, even when their syntax never appears.
   md.use({ extensions: [
     ...(source.includes('$$') ? [mathBlock] : []),
@@ -752,7 +791,7 @@ const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, no
       }
     }
   })
-  return { md, addHeading }
+  return { md, addHeadingText }
 }
 
 /** highlight.js HTML for the code; used by the Live editor to color fenced code. */
@@ -769,6 +808,71 @@ export type BlockRender = {
   words: number
   /** The text's own link reference definitions ([id]: url), for `RenderOptions.definitions`. */
   definitions: string
+}
+
+type ListParent = { item: number; list: number }
+
+// Marked removes a parent's marker and indentation before parsing a nested list. Map the
+// remaining text back to the original line ends, refusing anything rewritten rather than removed.
+function listOffsets(raw: string, text: string): ((at: number, lineStart: boolean) => number) | undefined {
+  const original = raw.split('\n')
+  const lines = text.split('\n')
+  if (lines.some((line, i) => !original[i]?.endsWith(line)) || original.slice(lines.length).some((line) => line.trim())) return
+  return (at, lineStart) => {
+    let start = 0
+    for (let i = 0; i < lines.length; i++) {
+      if (at <= lines[i].length) {
+        const removed = original[i].length - lines[i].length
+        // A nested marker can be on its parent's own line ("- - child"). Keep that parent marker.
+        return lineStart && at === 0 && original[i].slice(0, removed).trim() === '' ? start : start + removed + at
+      }
+      start += original[i].length + 1
+      at -= lines[i].length + 1
+    }
+    return raw.length
+  }
+}
+
+/** Source ranges of the items in a list, optionally nested. Refuse ranges if tokens don't fit. */
+export function listItemRanges(source: string, parents: ListParent[] = []): { from: number; to: number }[] {
+  const md = new Marked({ gfm: true })
+  const [first, ...rest] = new md.Lexer(md.defaults).blockTokens(source)
+  if (first?.type !== 'list' || first.raw !== source || rest.length > 0) return []
+  let list = first as Tokens.List
+  let text = source
+  let start = 0
+  let position = (at: number, _lineStart: boolean): number => at
+  for (const parent of parents) {
+    const item = list.items[parent.item]
+    const nested = item?.tokens.filter((token): token is Tokens.List => token.type === 'list')[parent.list]
+    if (!nested) return []
+    const itemStart = start + list.items.slice(0, parent.item).reduce((at, sibling) => at + sibling.raw.length, 0)
+    if (!text.startsWith(item.raw, itemStart)) return []
+    // Find the nested list in the parent's parsed text without mistaking a matching code sample for it.
+    let at = 0
+    for (const token of item.tokens) {
+      const found = item.text.indexOf(token.raw, at)
+      if (found < 0 || item.text.slice(at, found).trim() !== '') return []
+      at = found
+      if (token === nested) break
+      at += token.raw.length
+    }
+    const offsets = listOffsets(item.raw, item.text)
+    if (!offsets) return []
+    const previous = position
+    position = (offset, lineStart) => previous(itemStart + offsets(offset, lineStart), lineStart)
+    list = nested
+    text = item.text
+    start = at
+  }
+  const ranges: { from: number; to: number }[] = []
+  let from = start
+  for (const item of list.items) {
+    if (!text.startsWith(item.raw, from)) return []
+    ranges.push({ from: position(from, true), to: position(from + item.raw.trimEnd().length, false) })
+    from += item.raw.length
+  }
+  return from <= start + list.raw.length && text.slice(from, start + list.raw.length).trim() === '' ? ranges : []
 }
 
 type Segment = { text: string; offset: number; hoist?: 'module' | 'jsx' }
@@ -888,20 +992,93 @@ const definitionPicker = (all: string): ((source: string) => string) => {
   }
 }
 
+type HeadingText = { plain: string; depth: number }
+
 /** Walks marked's tokens in page order and lists each heading, as the renderer would. */
-const collectHeadings = (tokens: Token[], addHeading: (tokens: Token[], depth: number) => string): void => {
+const collectHeadings = (tokens: Token[], out: HeadingText[] = []): HeadingText[] => {
   for (const t of tokens) {
     if (t.type === 'heading') {
-      addHeading((t as Tokens.Heading).tokens, (t as Tokens.Heading).depth)
+      out.push({ plain: plainText((t as Tokens.Heading).tokens), depth: (t as Tokens.Heading).depth })
       continue
     }
     if (t.type === 'list') {
       for (const item of (t as Tokens.List).items) {
-        collectHeadings(item.tokens, addHeading)
+        collectHeadings(item.tokens, out)
       }
     } else if ('tokens' in t && Array.isArray(t.tokens)) {
-      collectHeadings(t.tokens, addHeading)
+      collectHeadings(t.tokens, out)
     }
+  }
+  return out
+}
+
+// The headings of a block, by its Markdown, so the outline pass after each edit parses only the
+// blocks that changed. Their ids are still given page by page (addHeadingText).
+const MAX_HEADING_BLOCKS = 4096
+const blockHeadings = new Map<string, HeadingText[]>()
+
+// A block's HTML depends only on its Markdown and a few page-wide switches, except for heading ids
+// (numbered across the page) and footnote numbers. Every other block is kept, so a redraw parses
+// only what changed. Limited by size, like the highlight cache.
+const MAX_BLOCK_CHARS = 8_000_000
+const MAX_BLOCKS = 20_000
+const blockHtmlCache = new Map<string, string>()
+let blockHtmlChars = 0
+
+// A line that can be a heading: an ATX mark or a setext underline after any quote marks, list
+// markers and indentation. A `#` in code or a link is not one, so such blocks are cached too.
+const HEADING_LINE = /^(?:[ \t>]|[*+-](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[[ xX]\](?=[ \t]))*#|^[ \t>]*(?:=+|-+)[ \t]*$/m
+
+const cachedBlockHtml = (key: string, parse: () => string): string => {
+  const cached = blockHtmlCache.get(key)
+  if (cached !== undefined) {
+    blockHtmlCache.delete(key)
+    blockHtmlCache.set(key, cached)
+    return cached
+  }
+  const html = parse()
+  const size = key.length + html.length
+  if (size <= MAX_BLOCK_CHARS / 16) {
+    for (const [oldKey, oldHtml] of blockHtmlCache) {
+      if (blockHtmlChars + size <= MAX_BLOCK_CHARS && blockHtmlCache.size < MAX_BLOCKS) break
+      blockHtmlCache.delete(oldKey)
+      blockHtmlChars -= oldKey.length + oldHtml.length
+    }
+    blockHtmlCache.set(key, html)
+    blockHtmlChars += size
+  }
+  return html
+}
+
+
+const countWords = (text: string): number => (text.match(/[\p{L}\p{N}'’-]+/gu) ?? []).length
+
+const FRONT_MATTER = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/
+
+/** The words of a document as the page counts them: front matter is not counted. */
+const countBodyWords = (text: string): number => countWords(text.slice(FRONT_MATTER.exec(text)?.[0].length ?? 0))
+
+/** Counts a document while one block changes. Keep the adjoining lines in the count in case
+ * deleting the block or editing its edges joins words. Count the rest once per editing session.
+ * Front matter is left out, as renderBlocks does. */
+export function countBlockWords(before: string, after: string): (block: string) => number {
+  const start = before.lastIndexOf('\n') + 1
+  const nextLine = after.indexOf('\n')
+  const end = nextLine < 0 ? after.length : nextLine
+  const left = before.slice(start)
+  const right = after.slice(0, end)
+  // Front matter that closes before the block can be skipped once. If the block may open or
+  // close front matter (it is at the top, or the front matter is still open), count it all.
+  const front = FRONT_MATTER.exec(before)
+  const skip = front?.[0].endsWith('\n') ? front[0].length : 0
+  const mayTouchFront = skip === 0 && (before.length < 3 ? '---'.startsWith(before) : before.startsWith('---'))
+  let fixed: number | undefined
+  return (block) => {
+    if (mayTouchFront && (before + block).startsWith('---')) {
+      return countBodyWords(before + block + after)
+    }
+    fixed ??= countWords(before.slice(skip, start)) + countWords(after.slice(end))
+    return fixed + countWords(left + block + right)
   }
 }
 
@@ -914,16 +1091,19 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
   const mdx = options.mdx === true
   const text = source.replace(/\r\n?/g, '\n')
   const toc: TocEntry[] = []
-  const { md, addHeading } = makeMarked(toc, new Map(), mdx, scanNotes(text), text)
+  const { md, addHeadingText } = makeMarked(toc, new Map(), mdx, scanNotes(text), text)
+  // Splitting and finding definitions only require block tokens. Inline parsing is done later,
+  // with the reference definitions each piece actually uses.
+  const lexBlocks = (src: string): Token[] => new md.Lexer(md.defaults).blockTokens(src)
   const blocks: Block[] = []
-  const front = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text)
+  const front = FRONT_MATTER.exec(text)
   let base = 0
   if (front) {
     const raw = front[0].replace(/\s+$/, '')
     blocks.push({
       from: 0,
       to: raw.length,
-      html: frontMatterHtml(front[1])
+      html: options.metaOnly ? '' : frontMatterHtml(front[1])
     })
     base = front[0].length
   }
@@ -952,7 +1132,7 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
       if (written === '') {
         return true
       }
-      if (!md.lexer(raw).every((t) => t.type === 'space')) {
+      if (!lexBlocks(raw).every((t) => t.type === 'space')) {
         return false
       }
       const from = base + seg.offset + at + raw.length - raw.trimStart().length
@@ -960,7 +1140,7 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
       defs.push(written)
       return true
     }
-    for (const token of md.lexer(seg.text)) {
+    for (const token of lexBlocks(seg.text)) {
       const start = seg.text.startsWith(token.raw, at) ? at : seg.text.indexOf(token.raw, at)
       if (start < 0 || !gap(start)) {
         fits = false
@@ -986,9 +1166,12 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
   const own = defs.join('\n')
   const all = [options.definitions ?? '', own].filter((d) => d.trim() !== '').join('\n')
   const usedBy = definitionPicker(all)
+  // What else changes how a block is drawn: MDX, and which extensions this page turned on.
+  const switches = `${mdx ? 1 : 0}${text.includes('$$') ? 1 : 0}${text.includes('$') ? 1 : 0}\n`
   for (const p of pending) {
     if (p.defs) {
-      blocks.push({ from: p.from, to: p.to, html: `<div class="link-defs">${escapeHtml(p.source)}</div>\n` })
+      const html = options.metaOnly ? '' : `<div class="link-defs">${escapeHtml(p.source)}</div>\n`
+      blocks.push({ from: p.from, to: p.to, html })
       continue
     }
     // In front, a blank line apart, where a code fence left open at the end cannot swallow them; and
@@ -996,12 +1179,28 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
     const used = usedBy(p.source)
     const markdown = used ? `${used}\n\n${p.source}` : p.source
     if (options.metaOnly) {
-      collectHeadings(md.lexer(markdown), addHeading)
+      // A footnote's text can hold a heading too, after its `[^1]:`.
+      if (HEADING_LINE.test(markdown) || markdown.includes('[^')) {
+        // Footnote marks change how a heading's text is read, and depend on the page: not kept.
+        const key = markdown.includes('[^') ? null : switches + markdown
+        let found = key === null ? undefined : blockHeadings.get(key)
+        if (!found) {
+          found = collectHeadings(md.lexer(markdown))
+          if (key !== null && key.length < 100_000) {
+            if (blockHeadings.size >= MAX_HEADING_BLOCKS) blockHeadings.delete(blockHeadings.keys().next().value!)
+            blockHeadings.set(key, found)
+          }
+        }
+        for (const h of found) addHeadingText(h.plain, h.depth)
+      }
+      blocks.push({ from: p.from, to: p.to, html: '' })
       continue
     }
-    blocks.push({ from: p.from, to: p.to, html: md.parse(markdown, { async: false }) as string })
+    const parse = (): string => md.parse(markdown, { async: false }) as string
+    const pageWide = HEADING_LINE.test(markdown) || markdown.includes('[^')
+    blocks.push({ from: p.from, to: p.to, html: pageWide ? parse() : cachedBlockHtml(switches + markdown, parse) })
   }
   blocks.sort((a, b) => a.from - b.from)
-  const words = (body.match(/[\p{L}\p{N}'’-]+/gu) ?? []).length
+  const words = countWords(body)
   return { blocks, toc, words, definitions: own }
 }

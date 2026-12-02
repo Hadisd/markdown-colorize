@@ -6,20 +6,24 @@ import { EditorSelection, EditorState, StateEffect, StateField, type Extension, 
 import { Decoration, EditorView, drawSelection, keymap, type DecorationSet } from '@codemirror/view'
 import { cursorLineDown, cursorLineUp, defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
+import { ensureSyntaxTree, indentUnit, syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
 import { isTree } from './tree'
 
 export type LiveOptions = {
   doc: string
+  /** Present when editing just a line of code inside a Markdown fence. */
+  codeLang?: string
+  /** What Tab inserts in a line of code (a tab or some spaces); two spaces if not given. */
+  codeIndent?: string
   /** highlight.js HTML for `code` in language `lang` (HTML-escaped text inside <span class="hljs-…">). */
   highlight: (code: string, lang: string) => string
   onChange: (text: string) => void
   onOpenLink: (url: string) => void
   /** Escape or Ctrl/Cmd+Enter pressed in the editor. */
   onExit?: () => void
-  /** The cursor tried to move past the first line (up) or the last line (down). */
-  onBoundary?: (direction: 'up' | 'down') => void
+  /** The cursor tried to move past the first line (up) or the last line (down), from `column`. */
+  onBoundary?: (direction: 'up' | 'down', column: number) => void
 }
 
 export type LiveEditor = {
@@ -30,7 +34,7 @@ export type LiveEditor = {
   destroy(): void
 }
 
-type DecoOptions = { highlight?: LiveOptions['highlight'] }
+type DecoOptions = Pick<LiveOptions, 'codeLang'> & { highlight?: LiveOptions['highlight'] }
 type Colors = { syntax: DecorationSet; code: DecorationSet }
 
 const MAX_DECORATED = 400_000 // characters; a bigger block stays plain so typing stays fast
@@ -78,6 +82,23 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
   }
   const items: Range<Decoration>[] = []
   const codeItems: Range<Decoration>[] = []
+  const addCodeColors = (code: string, from: number, lang: string): void => {
+    if (!options.highlight) return
+    try {
+      const spans = htmlToRanges(options.highlight(code, lang))
+      if (spans && spans.every((s) => s.to <= code.length)) {
+        for (const s of spans) {
+          codeItems.push(Decoration.mark({ class: s.cls }).range(from + s.from, from + s.to))
+        }
+      }
+    } catch {
+      // The source stays editable if the highlighter can't color it.
+    }
+  }
+  if (options.codeLang !== undefined) {
+    if (options.highlight) addCodeColors(doc.toString(), 0, options.codeLang)
+    return { syntax: Decoration.none, code: Decoration.set(codeItems, true) }
+  }
   const lineClasses = new Map<number, Set<string>>() // line start -> classes, so each line gets one decoration
   const addLine = (pos: number, cls: string): void => {
     const start = doc.lineAt(pos).from
@@ -141,18 +162,7 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
             if (isTree(code)) {
               addLines(from, to, 'cm-tree')
             }
-            let spans: ReturnType<typeof htmlToRanges> = null
-            try {
-              spans = options.highlight ? htmlToRanges(options.highlight(code, lang)) : null
-            } catch {
-              spans = null
-            }
-            // Only trust the colors when they line up with the code character for character.
-            if (spans && spans.every((s) => s.to <= code.length)) {
-              for (const s of spans) {
-                codeItems.push(Decoration.mark({ class: s.cls }).range(text.from + s.from, text.from + s.to))
-              }
-            }
+            addCodeColors(code, text.from, lang)
           }
           return false
         }
@@ -229,7 +239,12 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
 
   // Footnote marks and ==highlights==, which the Markdown parser does not know. Code is left alone.
   const text = doc.sliceString(0)
-  const inCode = (pos: number): boolean => codeSpans.some(([a, b]) => pos >= a && pos < b)
+  // Code spans come in document order and do not overlap, and so do the matches: walk both together.
+  let span = 0
+  const inCode = (pos: number): boolean => {
+    while (span < codeSpans.length && codeSpans[span][1] <= pos) span++
+    return span < codeSpans.length && codeSpans[span][0] <= pos
+  }
   for (const m of text.matchAll(/\[\^[^\]\s]+\]|==(?=\S)(?:[^=\n]|=(?!=))+?(?<=\S)==/g)) {
     const at = m.index ?? 0
     if (inCode(at)) {
@@ -264,7 +279,7 @@ export const colorField = (options: DecoOptions): StateField<Colors & { pending:
       const pending = tr.docChanged || (value.pending && !refresh)
       if (pending) {
         // Keep existing code colors aligned with edits; only the cheap Markdown styles rebuild.
-        return { syntax: buildDecorations(tr.state, {}).syntax, code: value.code.map(tr.changes), pending: true }
+        return { syntax: buildDecorations(tr.state, { codeLang: options.codeLang }).syntax, code: value.code.map(tr.changes), pending: true }
       }
       return { ...buildDecorations(tr.state, options), pending: false }
     },
@@ -439,11 +454,20 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
       const before = range.head
       const moved = direction === 'down' ? cursorLineDown(view) : cursorLineUp(view)
       if (view.state.selection.main.head === before) {
-        options.onBoundary(direction)
+        options.onBoundary(direction, before - view.state.doc.lineAt(before).from)
         return true
       }
       return moved
     }
+  // In a line of code, Tab indents like a code editor instead of leaving the page's focus order.
+  const codeIndent = options.codeIndent || '  '
+  const codeTab = (view: EditorView): boolean => {
+    if (!view.state.selection.ranges.every((r) => r.empty)) {
+      return indentMore(view)
+    }
+    view.dispatch(view.state.replaceSelection(codeIndent), { scrollIntoView: true, userEvent: 'input' })
+    return true
+  }
   const leave = (): boolean => {
     options.onExit?.()
     return options.onExit !== undefined
@@ -452,16 +476,20 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     history(),
     drawSelection(),
     EditorView.lineWrapping,
-    markdown({ base: markdownLanguage }),
+    options.codeLang === undefined ? markdown({ base: markdownLanguage }) : indentUnit.of(codeIndent),
     colorField(options),
     keymap.of([
       { key: 'Escape', run: leave },
       { key: 'Mod-Enter', run: leave },
       { key: 'ArrowDown', run: boundary('down') },
       { key: 'ArrowUp', run: boundary('up') },
-      { key: 'Tab', run: (v) => tableTab(true)(v) || listIndent(true)(v), shift: (v) => tableTab(false)(v) || listIndent(false)(v) },
-      { key: 'Mod-b', run: toggleWrap('**') },
-      { key: 'Mod-i', run: toggleWrap('*') },
+      ...(options.codeLang === undefined ? [
+        { key: 'Tab', run: (v: EditorView) => tableTab(true)(v) || listIndent(true)(v), shift: (v: EditorView) => tableTab(false)(v) || listIndent(false)(v) },
+        { key: 'Mod-b', run: toggleWrap('**') },
+        { key: 'Mod-i', run: toggleWrap('*') }
+      ] : [
+        { key: 'Tab', run: codeTab, shift: indentLess }
+      ]),
       ...defaultKeymap,
       ...historyKeymap
     ]),
@@ -475,7 +503,7 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
       }
     }),
     EditorView.domEventHandlers({
-      paste: (event, view) => pasteLink(event, view),
+      paste: (event, view) => options.codeLang === undefined && pasteLink(event, view),
       mousedown: (event, view) => {
         if (event.button === 0 && (event.metaKey || event.ctrlKey)) {
           const url = linkAt(view, event)
