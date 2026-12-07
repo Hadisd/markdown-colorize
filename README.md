@@ -22,6 +22,24 @@ A colorful, editable view for Markdown and MDX files. It adds a **Colorized** vi
 - **Outline** highlights the heading you are reading.
 - **Toolbar:** a sun/moon button that switches between the dark and light theme, Narrow (a text column between the page edges) and Dim (a half-filled drop, which mutes every color), and the outline button (a list icon) at the right end. Full width and vivid colors are the defaults. Until the theme button is clicked the page follows Orca's theme; set **Light or dark** back to Auto in Settings to follow it again.
 
+## Screenshots
+
+Front matter, callouts, a highlight, tasks and a footnote:
+
+![Front matter as a property list, a TIP and a WARNING callout with a custom title, ticked task boxes and a footnote](images/screenshot-notes.png)
+
+Editing a table in place, with the right-click menu for rows and columns:
+
+![A table cell open for editing, with a menu to add or delete rows and columns or edit the table as Markdown](images/screenshot-table.png)
+
+Math, highlighted code and a Mermaid diagram:
+
+![An inline and a display formula, a Python code block with a Copy button, and a Mermaid flowchart in the page's colors](images/screenshot-science.png)
+
+An MDX file in the light theme, with the outline open:
+
+![An MDX file in the light theme: imports and a JSX component shown as code between Markdown headings and a numbered list, with the outline on the right](images/screenshot-mdx.png)
+
 ## Use it
 
 1. Install **Markdown Colorize** from **Settings → Plugins** and approve what it asks for.
