@@ -20,6 +20,7 @@ A colorful, editable view for Markdown and MDX files. It adds a **Colorized** vi
 - **Keyboard:** Tab reaches the page, the arrow keys move between blocks, Enter edits the focused block, Esc leaves it, and the arrow keys carry on into the next block while editing. Tab indents a list item, and in a table it moves to the next cell (a new row after the last). Pasting a web address over selected text makes it a link.
 - **Find:** `Ctrl/Cmd+F` or the Find button searches the file, highlights every match, and steps through them with Enter and Shift+Enter.
 - **Outline** highlights the heading you are reading.
+- **Reading position** is saved per document and restored when returning to a tab, including when images and diagrams finish loading later.
 - **Toolbar:** a sun/moon button that switches between the dark and light theme, Narrow (a text column between the page edges) and Dim (a half-filled drop, which mutes every color), and the outline button (a list icon) at the right end. Full width and vivid colors are the defaults. Until the theme button is clicked the page follows Orca's theme; set **Light or dark** back to Auto in Settings to follow it again.
 
 ## Use it
@@ -35,6 +36,13 @@ Changes save as you type, and the view follows edits made elsewhere. Toolbar cho
 - An image that can't be found or downloaded shows its alt text. A path starting with `/` is read from the root of the Orca workspace the file is in, which may be a folder above the repository.
 - Raw HTML is cleaned to a short list of safe tags. MDX components are shown as code, not run.
 - If concurrent changes are too large to merge, both versions are saved between `<<<<<<<` and `>>>>>>>` conflict markers.
+- Orca currently gives custom editors text but no file identity. Reading positions use the file path when the worker can uniquely locate it. Otherwise they use the document content and workspace: identical unlocated copies share a position, and changing their text starts a new position. Reading positions require the plugin's `storage:own` access.
+
+## Development checks
+
+Run `npm ci`, `npm test`, and `npm run build`. With Orca installed, also run `orca plugin types .`, `orca plugin test .`, `orca plugin check .`, and `npx -p typescript tsc -p . --noEmit`.
+
+`npm run test:reading-position` serves a browser regression page at the printed local URL. It reports PASS or FAIL after exercising frame remounts, independent document positions, delayed decoded images, repeated layout changes, user cancellation, slow storage initialization, initial scroll clamping, and unavailable storage. The layout checks need a real browser; Node has no scroll geometry.
 
 ## License
 

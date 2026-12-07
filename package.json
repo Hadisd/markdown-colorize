@@ -5,7 +5,8 @@
   "description": "Build tooling only. The plugin ships the bundles this builds (editor/vendor/*.js, worker.mjs) and has no run-time dependencies.",
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "node tools/test.mjs"
+    "test": "node tools/test.mjs",
+    "test:reading-position": "node tools/test-reading-position.mjs"
   },
   "devDependencies": {
     "@codemirror/commands": "6.11.1",
