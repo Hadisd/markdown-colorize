@@ -522,10 +522,14 @@ const footnoteExtensions = (notes: Notes): TokenizerAndRendererExtension[] => no
     renderer(token): string {
       const label = (token as NoteDef).label
       const id = noteId(label)
+      const back = `<a class="fn-back" href="#fnref-${id}" data-href="#fnref-${id}" title="Back to the text">↩</a>`
+      // The link ends the note's last paragraph, as on GitHub. Beside the body it would sit level
+      // with the first line, past the widest one, when the note has more than one paragraph.
+      const body = this.parser.parse(token.tokens ?? []).replace(/\s+$/, '')
+      const end = body.endsWith('</p>') ? `${body.slice(0, -4)} ${back}</p>` : `${body}${back}`
       return (
         `<div class="fn-def" id="${ANCHOR_PREFIX}fn-${id}"><span class="fn-num">${notes.number.get(label)}</span>` +
-        `<div class="fn-body">${this.parser.parse(token.tokens ?? [])}</div>` +
-        `<a class="fn-back" href="#fnref-${id}" data-href="#fnref-${id}" title="Back to the text">↩</a></div>\n`
+        `<div class="fn-body">${end}</div></div>\n`
       )
     }
   }

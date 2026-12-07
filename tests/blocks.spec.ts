@@ -118,6 +118,14 @@ test('footnotes: numbered by first use, linked both ways, each note its own bloc
   assert.match(blocks[2].html, /href="#fnref-b"/)
 })
 
+test('footnotes: the back link ends the last paragraph, not the first line', () => {
+  const two = html('Text[^a]\n\n[^a]: First paragraph.\n\n    Second paragraph.\n')
+  assert.match(two, /Second paragraph\. <a class="fn-back"[^>]*>↩<\/a><\/p>\s*<\/div><\/div>/)
+  assert.equal((two.match(/fn-back/g) ?? []).length, 1)
+  // A note that ends in code keeps the link inside the note, after the code.
+  assert.match(html('Text[^a]\n\n[^a]: Note.\n\n        code\n'), /<\/pre><\/div><a class="fn-back"[^>]*>↩<\/a><\/div><\/div>/)
+})
+
 test('footnotes: an undefined reference and code stay plain text', () => {
   assert.match(html('Nothing[^x] here.'), /Nothing\[\^x\] here/)
   assert.doesNotMatch(html('```\n[^a]: not a note\n```\n\nText[^a]\n'), /fn-ref/)

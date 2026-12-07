@@ -219,7 +219,7 @@ sup.fn-ref a::before { content: "["; } sup.fn-ref a::after { content: "]"; }
   color: var(--dim); border-left: 2px solid var(--lav); }
 .fn-num { color: var(--lav); font-weight: 650; flex: none; }
 .fn-body { flex: 0 1 auto; min-width: 0; } .fn-body > :first-child { margin-top: 0; } .fn-body > :last-child { margin-bottom: 0; }
-.fn-back { text-decoration: none; flex: none; color: var(--lav); }
+.fn-back { text-decoration: none; color: var(--lav); white-space: nowrap; }
 #outline a.current { color: var(--fg); background: var(--code-bg); box-shadow: inset 2px 0 0 var(--lav); }
 
 .callout { margin: 1em 0; padding: .6em 1em; border-left: 4px solid var(--c); border-radius: 0 8px 8px 0;
