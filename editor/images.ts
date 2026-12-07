@@ -27,6 +27,14 @@ const PARALLEL = 4
 
 const isRemote = (src: string): boolean => /^https?:\/\//i.test(src)
 
+/** True for an SVG whose root gives no width of its own (only a viewBox, or a percentage). Such a
+ *  picture has no natural size, so in the shrink-to-fit caption box it took the caption's width;
+ *  it is drawn as wide as the page instead, as GitHub does. */
+export const svgFillsWidth = (head: Uint8Array): boolean => {
+  const tag = /<svg\b[^>]*>/i.exec(new TextDecoder().decode(head.subarray(0, 16384)))?.[0]
+  return !!tag && !/\swidth\s*=\s*["']?\s*[\d.]+\s*(?:px|em|ex|rem|pt|pc|cm|mm|in)?\s*["'\s/>]/i.test(tag)
+}
+
 // No return type: `new Uint8Array(n)` infers the ArrayBuffer-backed kind a Blob accepts.
 const decode = (data: string) => {
   const binary = atob(data)
@@ -42,6 +50,8 @@ export type ImageLoader = {
   retain(sources: Iterable<string>): void
   /** The picture for `src` when one is already here; it may be rechecked by `load`. */
   cached(src: string): string | null
+  /** Whether the picture for `src` should fill the page's width (see svgFillsWidth). */
+  fills(src: string): boolean
   /** A blob: URL for `src`, or null when the worker cannot find it. */
   load(src: string): Promise<string | null>
 }
@@ -59,7 +69,7 @@ export function createImageLoader(deps: {
   const { request, text, now = Date.now, maxEntries = 64, maxTotalBytes = 64 * 1024 * 1024 } = deps
   const createUrl = deps.createUrl ?? ((blob: Blob) => URL.createObjectURL(blob))
   const revokeUrl = deps.revokeUrl ?? ((url: string) => URL.revokeObjectURL(url))
-  const entries = new Map<string, { url: string; etag: string; checkedAt: number; size: number }>()
+  const entries = new Map<string, { url: string; etag: string; checkedAt: number; size: number; fills: boolean }>()
   const misses = new Map<string, number>()
   type Job = { cancelled: boolean; promise: Promise<string | null> }
   const pending = new Map<string, Job>()
@@ -165,7 +175,8 @@ export function createImageLoader(deps: {
     const replaced = entries.get(src)
     totalBytes += received - (replaced?.size ?? 0)
     entries.delete(src)
-    entries.set(src, { url, etag: first.etag, checkedAt: now(), size: received })
+    const fills = /svg/i.test(first.mime) && svgFillsWidth(chunks[0])
+    entries.set(src, { url, etag: first.etag, checkedAt: now(), size: received, fills })
     trim(src)
     if (replaced) {
       setTimeout(() => revokeUrl(replaced.url), REVOKE_MS)
@@ -190,6 +201,7 @@ export function createImageLoader(deps: {
       }
     },
     cached: (src) => entries.get(src)?.url ?? null,
+    fills: (src) => entries.get(src)?.fills ?? false,
     load(src) {
       if (retained && !retained.has(src)) return Promise.resolve(null)
       const entry = entries.get(src)
@@ -238,7 +250,7 @@ const SIZE = /^\d{1,4}(?:px|%)?$/
 
 /** The picture, with its alt text as a caption below it (badges and empty alt text have none).
  *  The same markup as render.ts draws for a data: image. */
-const pictureFor = (placeholder: HTMLElement, url: string): { el: HTMLElement; img: HTMLImageElement } => {
+const pictureFor = (placeholder: HTMLElement, url: string, fills: boolean): { el: HTMLElement; img: HTMLImageElement } => {
   const badge = placeholder.classList.contains('badge')
   const alt = placeholder.dataset.alt ?? ''
   const img = document.createElement('img')
@@ -258,11 +270,14 @@ const pictureFor = (placeholder: HTMLElement, url: string): { el: HTMLElement; i
   } else if (h) {
     img.style.height = /\d$/.test(h) ? `${h}px` : h
   }
+  // A size written in the page wins over filling the width.
+  const fill = fills && !w && !h
+  if (fill) img.classList.add('fill')
   img.src = url
   let el: HTMLElement = img
   if (!badge && alt.trim()) {
     el = document.createElement('span')
-    el.className = 'md-fig'
+    el.className = fill ? 'md-fig fill' : 'md-fig'
     const caption = document.createElement('span')
     caption.className = 'md-cap'
     caption.textContent = alt.trim()
@@ -301,7 +316,7 @@ export function showImages(root: HTMLElement, loader: ImageLoader, recheck = fal
     const cached = loader.cached(src)
     let shown: { el: HTMLElement; img: HTMLImageElement | null } = { el: placeholder, img: null }
     if (cached) {
-      shown = pictureFor(placeholder, cached)
+      shown = pictureFor(placeholder, cached, loader.fills(src))
       placeholder.replaceWith(shown.el)
     }
     void loader.load(src).then((url) => {
@@ -313,7 +328,7 @@ export function showImages(root: HTMLElement, loader: ImageLoader, recheck = fal
           shown.img.src = url
         }
       } else if (url) {
-        const picture = pictureFor(placeholder, url)
+        const picture = pictureFor(placeholder, url, loader.fills(src))
         shown.el.replaceWith(picture.el)
       } else if (shown.img) {
         shown.el.replaceWith(placeholder)

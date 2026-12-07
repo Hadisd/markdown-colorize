@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { renderBlocks } from '../src/render.ts'
 import { fingerprintText, textSize } from '../editor/fingerprint.ts'
-import { createImageLoader } from '../editor/images.ts'
+import { createImageLoader, svgFillsWidth } from '../editor/images.ts'
 import { createImageService, type ImageAnswer } from '../src/worker/main.ts'
 import { CHUNK_BYTES } from '../src/worker/local.ts'
 import { downloadImage, isPublicAddress } from '../src/worker/remote.ts'
@@ -417,4 +417,15 @@ test('remote: downloads images, refuses the local network, follows redirects and
   } finally {
     server.close()
   }
+})
+
+test('frame loader: an SVG without a width of its own fills the page width', () => {
+  const fills = (svg: string): boolean => svgFillsWidth(new TextEncoder().encode(svg))
+  assert.equal(fills('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 430" role="img">'), true)
+  assert.equal(fills('<?xml version="1.0"?>\n<svg width="100%" viewBox="0 0 10 10">'), true)
+  assert.equal(fills('<svg data-width="3" viewBox="0 0 10 10">'), true)
+  assert.equal(fills('<svg width="120" height="20">'), false)
+  assert.equal(fills("<svg viewBox='0 0 9 9' width='48px'>"), false)
+  assert.equal(fills('<svg\n  width="2.5em"\n>'), false)
+  assert.equal(fills('not an svg'), false)
 })
