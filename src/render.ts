@@ -234,7 +234,10 @@ const imageHtml = (alt: string, src: string, size: { width?: string; height?: st
   // Pictures embedded in the Markdown (data: URIs) are drawn at once. The pattern keeps this to
   // base64 image data, so nothing else can ride in through `src`.
   if (/^data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(src.trim())) {
-    const img = `<img class="md-img" src="${src.trim()}" alt="${escapeHtml(alt)}">`
+    const w = size.width && IMG_SIZE.test(size.width.trim()) ? size.width.trim().replace(/px$/, '') : ''
+    const h = size.height && IMG_SIZE.test(size.height.trim()) ? size.height.trim().replace(/px$/, '') : ''
+    const dims = w ? ` width="${w}"${h ? ` height="${h}"` : ''}` : h ? ` style="height:${/\d$/.test(h) ? `${h}px` : h}"` : ''
+    const img = `<img class="md-img" src="${src.trim()}" alt="${escapeHtml(alt)}"${dims}>`
     // The alt text as a caption below; editor/images.ts draws loaded images the same way.
     return alt.trim() ? `<span class="md-fig">${img}<span class="md-cap">${escapeHtml(alt.trim())}</span></span>` : img
   }
@@ -328,10 +331,44 @@ const CALLOUT_LOOK: Record<string, string> = {
   caution: 'caution', danger: 'caution', error: 'caution', failure: 'caution', fail: 'caution',
   missing: 'caution', bug: 'caution'
 }
-const CALLOUT_RE = new RegExp(
-  `^<p>\\s*\\[!(${Object.keys(CALLOUT_LOOK).join('|')})\\][+-]?[ \\t]*((?:(?!<br\\s*/?>)[^\\n])*?)[ \\t]*(?:<br\\s*/?>|\\n|(?=</p>))\\s*`,
-  'i'
-)
+const CALLOUT_HEAD = new RegExp(`^\\s*\\[!(${Object.keys(CALLOUT_LOOK).join('|')})\\][+-]?[ \\t]*`, 'i')
+
+/** Splits inline tokens at the first line break or <br>, keeping nested emphasis tags balanced. */
+const splitInlineAtBreak = (tokens: Token[]): { before: Token[]; after: Token[]; found: boolean } => {
+  const before: Token[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]
+    if (t.type === 'br' || (t.type === 'html' && /^<br\s*\/?>$/i.test(t.raw.trim()))) {
+      return { before, after: tokens.slice(i + 1), found: true }
+    }
+    if ('tokens' in t && Array.isArray(t.tokens) && t.tokens.length > 0) {
+      const sub = splitInlineAtBreak(t.tokens)
+      if (sub.found) {
+        if (sub.before.length > 0) before.push({ ...t, tokens: sub.before } as Token)
+        const after: Token[] = []
+        if (sub.after.length > 0) after.push({ ...t, tokens: sub.after } as Token)
+        after.push(...tokens.slice(i + 1))
+        return { before, after, found: true }
+      }
+      before.push(t)
+      continue
+    }
+    if (t.type === 'text' && typeof t.text === 'string') {
+      const nl = t.text.indexOf('\n')
+      if (nl >= 0) {
+        const head = t.text.slice(0, nl)
+        const tail = t.text.slice(nl + 1)
+        if (head !== '') before.push({ ...t, text: head, raw: head } as Token)
+        const after: Token[] = []
+        if (tail !== '') after.push({ ...t, text: tail, raw: tail } as Token)
+        after.push(...tokens.slice(i + 1))
+        return { before, after, found: true }
+      }
+    }
+    before.push(t)
+  }
+  return { before, after: [], found: false }
+}
 
 // ---- math: $inline$, $$display$$ and ```math blocks, drawn by KaTeX ----
 
@@ -557,10 +594,17 @@ const splitInlineList = (inner: string): string[] | null => {
   const out: string[] = []
   let cur = ''
   let quote = ''
-  for (const ch of inner) {
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]
     if (quote) {
       cur += ch
-      quote = ch === quote ? '' : quote
+      if (quote === '"' && ch === '\\' && i + 1 < inner.length) {
+        cur += inner[++i]
+      } else if (quote === "'" && ch === "'" && inner[i + 1] === "'") {
+        cur += inner[++i]
+      } else if (ch === quote) {
+        quote = ''
+      }
     } else if (ch === '"' || ch === "'") {
       quote = ch
       cur += ch
@@ -603,7 +647,8 @@ const parseProps = (yamlText: string): Prop[] | null => {
     if (!kv) {
       return null
     }
-    const value = (kv[2] ?? '').trim()
+    const rawValue = (kv[2] ?? '').trim()
+    const value = rawValue.startsWith('#') ? '' : rawValue
     openList = null
     if (value === '') {
       openList = { key: kv[1], values: [], list: true }
@@ -744,15 +789,25 @@ const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, no
         return `<code class="ic">${escapeHtml(text)}</code>`
       },
       blockquote({ tokens }: Tokens.Blockquote): string {
-        const body = this.parser.parse(tokens)
-        const m = CALLOUT_RE.exec(body)
-        if (m) {
-          const kind = m[1].toLowerCase()
-          const title = m[2].trim() || kind[0].toUpperCase() + kind.slice(1)
-          const rest = body.replace(CALLOUT_RE, '<p>').replace(/^<p><\/p>\s*/, '')
-          return `<div class="callout callout-${CALLOUT_LOOK[kind]}"><div class="callout-title">${title}</div>${rest}</div>\n`
+        const first = tokens[0]
+        if (first?.type === 'paragraph' && Array.isArray(first.tokens) && first.tokens[0]?.type === 'text') {
+          const lead = first.tokens[0] as Tokens.Text
+          const m = CALLOUT_HEAD.exec(lead.text)
+          if (m) {
+            const kind = m[1].toLowerCase()
+            const tail = lead.text.slice(m[0].length)
+            const stripped: Token[] = [
+              ...(tail !== '' ? [{ ...lead, text: tail, raw: tail } as Token] : []),
+              ...first.tokens.slice(1)
+            ]
+            const { before, after } = splitInlineAtBreak(stripped)
+            const title = this.parser.parseInline(before).trim() || kind[0].toUpperCase() + kind.slice(1)
+            const firstBody = after.length > 0 ? this.parser.parseInline(after).trimStart() : ''
+            const rest = (firstBody ? `<p>${firstBody}</p>\n` : '') + this.parser.parse(tokens.slice(1))
+            return `<div class="callout callout-${CALLOUT_LOOK[kind]}"><div class="callout-title">${title}</div>${rest}</div>\n`
+          }
         }
-        return `<blockquote>${body}</blockquote>\n`
+        return `<blockquote>${this.parser.parse(tokens)}</blockquote>\n`
       },
       link({ href, title, tokens }: Tokens.Link): string {
         const inner = this.parser.parseInline(tokens)
@@ -896,10 +951,14 @@ const splitMdx = (text: string): Segment[] => {
   let i = 0
   while (i < lines.length) {
     const line = lines[i]
-    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line)
-    if (f) {
-      fence = fence === null ? f[1] : line.trim().startsWith(fence) ? null : fence
-    } else if (fence === null) {
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (fence !== null) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && f[2].trim() === '') {
+        fence = null
+      }
+    } else if (f && !(f[1][0] === '`' && f[2].includes('`'))) {
+      fence = f[1]
+    } else {
       const isModule = /^(import|export)\s/.test(line)
       if (isModule || JSX_BLOCK_START.test(line)) {
         const start = offset
@@ -968,7 +1027,7 @@ const joinWrappingHtml = (pieces: Piece[], text: string): Piece[] => {
   return out
 }
 
-const normLabel = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ')
+const normLabel = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, ' ')
 
 /**
  * From link reference definitions, a function giving the ones a block may use: those whose label
@@ -988,7 +1047,7 @@ const definitionPicker = (all: string): ((source: string) => string) => {
     if (!source.includes('[')) {
       return ''
     }
-    const hay = normLabel(source)
+    const hay = source.toLowerCase().replace(/\s+/g, ' ').replace(/\[ /g, '[').replace(/ \]/g, ']')
     return entries
       .filter((e) => e.label === null || hay.includes(e.label))
       .map((e) => e.text)

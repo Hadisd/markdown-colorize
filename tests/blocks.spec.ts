@@ -143,6 +143,12 @@ test('callouts: extra kinds, custom titles, and the five GitHub ones', () => {
   assert.match(html('> [!bug] Crash on **save**\n> Steps follow'), /callout-caution"><div class="callout-title">Crash on <strong>save<\/strong><\/div><p>Steps follow/)
   assert.match(html('> [!success]\n> Done'), /callout-tip"><div class="callout-title">Success/)
   assert.doesNotMatch(html('> [!unknown]\n> text'), /class="callout/)
+  // Formatting spanning the break stays balanced on both sides.
+  assert.match(
+    html('> [!NOTE] Custom **bold\n> title**\n> body'),
+    /callout-title">Custom <strong>bold<\/strong><\/div><p><strong>title<\/strong>\nbody<\/p>/
+  )
+  assert.match(html('> [!NOTE] One<br>Two'), /callout-title">One<\/div><p>Two<\/p>/)
 })
 
 test('front matter: flat YAML becomes a property list, anything else stays code', () => {
@@ -165,13 +171,15 @@ test('footnote scan ignores every line of a fenced code block, and lists of maps
 
 test('front matter: unindented lists, comments after quoted values, and quote escapes', () => {
   const fm = renderBlocks(
-    "---\ntags:\n- one\n- two\ntitle: \"A \\\"quoted\\\" word\" # a comment\nnote: 'It''s fine'\nplain: value # comment\n---\n"
+    "---\ntags:\n- one\n- two\ntitle: \"A \\\"quoted\\\" word\" # a comment\nnote: 'It''s fine'\nplain: value # comment\ninline: [\"a \\\"b, c\\\"\", 'it''s, ok']\nauthor: # todo\n---\n"
   ).blocks[0].html
   assert.match(fm, /class="chip"><span class="v-str">one<\/span>.*class="chip"><span class="v-str">two</)
   assert.match(fm, /<dd><span class="v-str">A &quot;quoted&quot; word<\/span><\/dd>/)
   assert.match(fm, /It's fine/)
   assert.match(fm, /<dd><span class="v-str">value<\/span><\/dd>/)
-  assert.doesNotMatch(fm, /comment/)
+  assert.match(fm, /class="chip"><span class="v-str">a &quot;b, c&quot;<\/span><\/span><span class="chip"><span class="v-str">it's, ok<\/span>/)
+  assert.match(fm, /<dt>author<\/dt><dd><span class="v-null">empty<\/span><\/dd>/)
+  assert.doesNotMatch(fm, /comment|todo/)
   assert.match(renderBlocks('---\n- stray\n---\n').blocks[0].html, /<pre><code/)
 })
 
@@ -248,6 +256,11 @@ test('MDX: a component inside a sentence stays in it, and a fence inside a compo
   assert.deepEqual(slices(text, true), ['<Tabs>\n```js\nconst a = 1\n```\n</Tabs>'])
   assert.equal((blocks[0].html.match(/class="codeblock/g) ?? []).length, 1)
   assert.match(blocks[0].html, /```js\nconst a = 1\n```\n.*Tabs/)
+  // A line starting with backticks and an info string inside a fence does not close the fence.
+  const nestedFence = '```md\n```js\nimport foo from "bar"\n```\n'
+  const nested = renderBlocks(nestedFence, { mdx: true }).blocks
+  assert.equal(nested.length, 1)
+  assert.doesNotMatch(nested[0].html, /mdx-module/)
 })
 
 test('metaOnly gives the same block ranges, outline, words and definitions as a full render', () => {
@@ -289,10 +302,17 @@ test('list item ranges keep nested indentation and exclude separators between it
 })
 
 test('a block gets only the reference definitions it uses, and its links still work', () => {
-  const { definitions } = renderBlocks('[a]: /a\n[B c]: /bc "t"\n')
-  const html = renderBlocks('Go [here][b  C] or [a].', { definitions }).blocks[0].html
+  const { definitions } = renderBlocks('[a]: /a\n[B\n  c]: /bc "t"\n[ foo ]: /foo\n')
+  const html = renderBlocks('Go [here][b  C], [a], or [ foo ].', { definitions }).blocks[0].html
   assert.match(html, /href="\/bc"/)
   assert.match(html, /href="\/a"/)
+  assert.match(html, /href="\/foo"/)
+})
+
+test('data:image tags keep width and height attributes', () => {
+  const src = 'data:image/png;base64,iVBORw0KGgo='
+  assert.match(html(`<img src="${src}" width="200px" height="100" alt="pic">`), /<img class="md-img" src="data:image\/png;base64,iVBORw0KGgo=" alt="pic" width="200" height="100">/)
+  assert.match(html(`<img src="${src}" height="48">`), /style="height:48px"/)
 })
 
 test('the word count while editing leaves out front matter, as the page does', () => {

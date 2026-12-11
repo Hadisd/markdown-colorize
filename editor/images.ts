@@ -48,6 +48,8 @@ const decode = (data: string) => {
 export type ImageLoader = {
   /** Keep the images used by the page; release the rest, including unfinished requests. */
   retain(sources: Iterable<string>): void
+  /** Drop cached web images, misses and pending requests (for when the remoteImages setting changes). */
+  resetRemote(): void
   /** The picture for `src` when one is already here; it may be rechecked by `load`. */
   cached(src: string): string | null
   /** Whether the picture for `src` should fill the page's width (see svgFillsWidth). */
@@ -76,6 +78,10 @@ export function createImageLoader(deps: {
   let retained: Set<string> | null = null
   let totalBytes = 0
 
+  const scheduleRevoke = (url: string): void => {
+    const timer = setTimeout(() => revokeUrl(url), REVOKE_MS)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+  }
   const forget = (src: string): void => {
     const entry = entries.get(src)
     if (entry) {
@@ -179,7 +185,7 @@ export function createImageLoader(deps: {
     entries.set(src, { url, etag: first.etag, checkedAt: now(), size: received, fills })
     trim(src)
     if (replaced) {
-      setTimeout(() => revokeUrl(replaced.url), REVOKE_MS)
+      scheduleRevoke(replaced.url)
     }
     return url
   }
@@ -195,6 +201,24 @@ export function createImageLoader(deps: {
       }
       for (const [src, job] of pending) {
         if (!retained.has(src)) {
+          job.cancelled = true
+          pending.delete(src)
+        }
+      }
+    },
+    resetRemote() {
+      for (const [src, entry] of Array.from(entries)) {
+        if (isRemote(src)) {
+          entries.delete(src)
+          totalBytes -= entry.size
+          scheduleRevoke(entry.url)
+        }
+      }
+      for (const src of Array.from(misses.keys())) {
+        if (isRemote(src)) misses.delete(src)
+      }
+      for (const [src, job] of Array.from(pending)) {
+        if (isRemote(src)) {
           job.cancelled = true
           pending.delete(src)
         }
@@ -228,7 +252,7 @@ export function createImageLoader(deps: {
               misses.set(src, now())
               if (misses.size > maxEntries) misses.delete(misses.keys().next().value!)
               if (gone) {
-                setTimeout(() => revokeUrl(gone.url), REVOKE_MS)
+                scheduleRevoke(gone.url)
               }
             } else {
               misses.delete(src)
@@ -247,6 +271,17 @@ export function createImageLoader(deps: {
 }
 
 const SIZE = /^\d{1,4}(?:px|%)?$/
+
+// Keeps each displayed image's wrapper and original placeholder so a recheck can restore the
+// placeholder if the file goes away or web images are turned off.
+const shownImages = new WeakMap<HTMLImageElement, { el: HTMLElement; placeholder: HTMLElement }>()
+
+const restorePlaceholder = (el: HTMLElement, placeholder: HTMLElement): void => {
+  delete placeholder.dataset.imgWait
+  if (el.isConnected) {
+    el.replaceWith(placeholder)
+  }
+}
 
 /** The picture, with its alt text as a caption below it (badges and empty alt text have none).
  *  The same markup as render.ts draws for a data: image. */
@@ -283,8 +318,9 @@ const pictureFor = (placeholder: HTMLElement, url: string, fills: boolean): { el
     caption.textContent = alt.trim()
     el.append(img, caption)
   }
+  shownImages.set(img, { el, placeholder })
   // Not a picture after all (a web page behind a .png address): back to the placeholder.
-  img.addEventListener('error', () => el.replaceWith(placeholder), { once: true })
+  img.addEventListener('error', () => restorePlaceholder(el, placeholder), { once: true })
   return { el, img }
 }
 
@@ -299,10 +335,19 @@ export function showImages(root: HTMLElement, loader: ImageLoader, recheck = fal
     const url = loader.cached(src)
     if (url && img.getAttribute('src') !== url) img.src = url
     if (recheck && src) {
-      // A picture that is gone keeps its URL until it is revoked; the image's error handler then
-      // puts the placeholder back.
       void loader.load(src).then((next) => {
-        if (next && img.isConnected && img.getAttribute('src') !== next) img.src = next
+        if (!img.isConnected) return
+        const shown = shownImages.get(img)
+        if (next) {
+          if (img.getAttribute('src') !== next) img.src = next
+          if (shown) {
+            const fill = loader.fills(src) && !shown.placeholder.dataset.w && !shown.placeholder.dataset.h
+            img.classList.toggle('fill', fill)
+            if (shown.el !== img) shown.el.classList.toggle('fill', fill)
+          }
+        } else if (shown) {
+          restorePlaceholder(shown.el, shown.placeholder)
+        }
       })
     }
   }
@@ -331,7 +376,7 @@ export function showImages(root: HTMLElement, loader: ImageLoader, recheck = fal
         const picture = pictureFor(placeholder, url, loader.fills(src))
         shown.el.replaceWith(picture.el)
       } else if (shown.img) {
-        shown.el.replaceWith(placeholder)
+        restorePlaceholder(shown.el, placeholder)
       }
     })
   }

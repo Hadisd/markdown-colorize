@@ -130,6 +130,9 @@ export async function renderDiagrams(root: HTMLElement, restyle = false): Promis
         block.classList.remove('failed', 'stale')
       } catch (error) {
         document.getElementById(`d${id}`)?.remove() // Mermaid can leave its error drawing in <body>
+        if (mine !== run) {
+          return
+        }
         const note = document.createElement('div')
         note.className = 'diagram-error'
         note.textContent = `Diagram error: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`

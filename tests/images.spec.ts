@@ -95,6 +95,49 @@ test('worker: finds the open document by its text', async () => {
   assert.deepEqual(where, { root, files: [join(root, 'docs', 'readme.md')] })
   const none = await service.locate({ ...fingerprintText('not here'), bytes: 8 })
   assert.deepEqual(none, { root, files: [] })
+  // Markdown files inside dot-directories like .github/ are found too (never .git/).
+  const ghText = '# Contributing\n![Logo](logo.svg)\n'
+  const ghFile = join(root, '.github', 'CONTRIBUTING.md')
+  writeFileSync(ghFile, ghText)
+  mkdirSync(join(root, '.git'), { recursive: true })
+  writeFileSync(join(root, '.git', 'notes.md'), '# Secret git note\n')
+  const fresh = createImageService({
+    host: { call: async (method: string) => (method === 'workspace.list' ? { workspaces: [{ path: root, hostId: 'local' }] } : null) },
+    remoteAllowed: async () => false
+  })
+  assert.deepEqual(await fresh.locate({ ...fingerprintText(ghText), ...textSize(ghText) }), { root, files: [ghFile] })
+  assert.deepEqual(await fresh.locate({ ...fingerprintText('# Secret git note\n'), ...textSize('# Secret git note\n') }), { root: null, files: [] })
+})
+
+test('frame cache: resetRemote clears web images and misses without touching local images', async () => {
+  let remoteOn = false
+  let remoteCalls = 0
+  const local = 'img/a.png'
+  const web = 'https://example.com/a.png'
+  const { loader } = imageCache({
+    request: async (name, input) => {
+      if (name === 'colorize.locate') return { files: ['/w/doc.md'], root: '/w' }
+      if (input.src === web) {
+        remoteCalls++
+        return remoteOn ? imageAnswer : { status: 'missing' }
+      }
+      return imageAnswer
+    }
+  })
+  loader.retain([local, web])
+  assert.equal(await loader.load(local), 'blob:1')
+  assert.equal(await loader.load(web), null) // cached as a miss
+  assert.equal(remoteCalls, 1)
+  remoteOn = true
+  loader.resetRemote()
+  assert.equal(loader.cached(local), 'blob:1') // local cache untouched
+  assert.equal(await loader.load(web), 'blob:2') // miss cleared, loads immediately
+  assert.equal(remoteCalls, 2)
+  remoteOn = false
+  loader.resetRemote()
+  assert.equal(loader.cached(web), null)
+  assert.equal(await loader.load(web), null)
+  assert.equal(remoteCalls, 3)
 })
 
 test('worker: reads images inside the workspace only', async () => {

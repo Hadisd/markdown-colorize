@@ -1,10 +1,10 @@
 // The files of a workspace folder, so the worker can find the open document and images by name.
-// Walked breadth first (files near the root come first), skipping hidden folders and node_modules,
-// and cached for a few seconds so a page's burst of image requests walks the folder once.
+// Walked breadth first (files near the root come first), skipping .git, node_modules and common
+// cache folders, and cached for a few seconds so a page's burst of image requests walks the folder once.
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 
-const SKIPPED = new Set(['node_modules'])
+const SKIPPED = new Set(['node_modules', '.git', '.hg', '.svn', '.venv', '.cache', '.next', '.nuxt', '.turbo', '.orca'])
 
 export type ListFiles = (root: string) => Promise<string[]>
 
@@ -39,12 +39,9 @@ async function walk(root: string, maxEntries: number): Promise<string[]> {
       if (++seen > maxEntries) {
         break
       }
-      if (entry.name.startsWith('.')) {
-        continue
-      }
       const full = path.join(queue[i], entry.name)
       if (entry.isDirectory()) {
-        if (!SKIPPED.has(entry.name)) {
+        if (!SKIPPED.has(entry.name.toLowerCase())) {
           queue.push(full)
         }
       } else if (entry.isFile()) {

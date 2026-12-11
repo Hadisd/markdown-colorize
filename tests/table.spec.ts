@@ -67,6 +67,12 @@ test('rows and columns', () => {
 test('a cell is one line of Markdown with its pipes escaped', () => {
   assert.equal(cellText('  a | b\nc  '), 'a \\| b c')
   assert.equal(cellText('kept \\| as is'), 'kept \\| as is')
+  assert.equal(cellText('a\\\\|b'), 'a\\\\\\|b')
+  assert.equal(cellText('a\\\\\\|b'), 'a\\\\\\|b')
+  const out = edit(COMPACT, (t) => setCell(t, 1, 0, cellText('a\\\\|b')))
+  assert.deepEqual(parseTable(out)!.rows[1].cells, ['a\\\\\\|b', '2'])
+  const html = renderBlocks(out).blocks[0].html
+  assert.match(html, /<td>a\\\|b<\/td><td align="center">2<\/td>/)
 })
 
 test('empty edge cells keep their columns when outer pipes were omitted', () => {

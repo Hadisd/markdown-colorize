@@ -6,7 +6,7 @@ import path3 from "node:path";
 // src/worker/files.ts
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-var SKIPPED = /* @__PURE__ */ new Set(["node_modules"]);
+var SKIPPED = /* @__PURE__ */ new Set(["node_modules", ".git", ".hg", ".svn", ".venv", ".cache", ".next", ".nuxt", ".turbo", ".orca"]);
 function createFileIndex({ maxEntries = 6e4, ttlMs = 1e4, now = Date.now } = {}) {
   const cache = /* @__PURE__ */ new Map();
   return {
@@ -37,12 +37,9 @@ async function walk(root, maxEntries) {
       if (++seen > maxEntries) {
         break;
       }
-      if (entry.name.startsWith(".")) {
-        continue;
-      }
       const full = path.join(queue[i], entry.name);
       if (entry.isDirectory()) {
-        if (!SKIPPED.has(entry.name)) {
+        if (!SKIPPED.has(entry.name.toLowerCase())) {
           queue.push(full);
         }
       } else if (entry.isFile()) {

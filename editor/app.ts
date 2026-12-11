@@ -4,7 +4,7 @@ import type { LiveEditor, LiveOptions } from './vendor/live.js'
 import { renderDiagrams } from './diagrams'
 import { mountFind } from './find'
 import { createImageLoader, showImages } from './images'
-import { PageHistory } from './history'
+import { PageHistory, patchBetween } from './history'
 import { CSS } from './styles'
 import { taskMarks, toggleTask } from './tasks'
 import { mountTableEditing } from './tableEdit'
@@ -25,10 +25,11 @@ type Prefs = {
   textFont: string
   codeFont: string
   fontSize: number
+  remoteImages: boolean
 }
 
 
-const DEFAULT_PREFS: Prefs = { outline: false, vivid: true, wide: true, mode: 'auto', textFont: '', codeFont: '', fontSize: 15 }
+const DEFAULT_PREFS: Prefs = { outline: false, vivid: true, wide: true, mode: 'auto', textFont: '', codeFont: '', fontSize: 15, remoteImages: true }
 
 const readPrefs = async (): Promise<Prefs> => {
   try {
@@ -41,7 +42,8 @@ const readPrefs = async (): Promise<Prefs> => {
       mode: s.themeMode === 'dark' || s.themeMode === 'light' ? s.themeMode : 'auto',
       textFont: typeof s.textFont === 'string' ? s.textFont : '',
       codeFont: typeof s.codeFont === 'string' ? s.codeFont : '',
-      fontSize: Number.isFinite(size) && size >= 11 && size <= 28 ? size : DEFAULT_PREFS.fontSize
+      fontSize: Number.isFinite(size) && size >= 11 && size <= 28 ? size : DEFAULT_PREFS.fontSize,
+      remoteImages: s.remoteImages !== false
     }
   } catch {
     return { ...DEFAULT_PREFS }
@@ -176,7 +178,8 @@ export async function mountViewer(options: {
       '--md-code-font',
       fontStack(prefs.codeFont, 'ui-monospace, "SF Mono", Menlo, Consolas, monospace')
     )
-    const look = [prefs.mode, prefs.vivid, shown, prefs.textFont, prefs.fontSize].join('|')
+    const computed = getComputedStyle(root)
+    const look = [prefs.mode, prefs.vivid, shown, prefs.textFont, prefs.fontSize, computed.backgroundColor, computed.color].join('|')
     if (look !== lastLook) {
       lastLook = look
       void renderDiagrams(docEl, true) // diagrams take their colors from the page, so they redraw with it
@@ -218,8 +221,13 @@ export async function mountViewer(options: {
   // A change made in Settings reaches every open Colorized tab.
   orca.settings.onDidChange(() => {
     void readPrefs().then((next) => {
+      const remoteChanged = next.remoteImages !== prefs.remoteImages
       Object.assign(prefs, next)
       applyPrefs()
+      if (remoteChanged) {
+        images.resetRemote()
+        showImages(docEl, images, true)
+      }
     })
   })
 
@@ -752,10 +760,23 @@ export async function mountViewer(options: {
     record: (before, after) => {
       history.record(before, after)
       syncHistoryButtons()
+      if (before !== after) {
+        const patch = patchBetween(before, after)
+        if (patch.removed.includes('[^') || patch.inserted.includes('[^')) {
+          pageStale = true
+        }
+      }
     },
-    render: (markdown) => renderBlocks(markdown, { mdx: options.mdx, definitions }).blocks.map((b) => b.html).join(''),
+    render: (markdown) => {
+      if (/\[\^[^\]\s]+\]/.test(markdown)) {
+        pageStale = true
+      }
+      return renderBlocks(markdown, { mdx: options.mdx, definitions }).blocks.map((b) => b.html).join('')
+    },
     rendered: () => {
-      refreshMeta()
+      if (refreshMeta()?.definitionsChanged) {
+        pageStale = true
+      }
       scheduleRedraw() // waits while a cell is being typed in; runs once the table is left
       showImages(docEl, images)
       find.refresh()
@@ -772,18 +793,28 @@ export async function mountViewer(options: {
       return
     }
     event.preventDefault()
+    const boxIndex = Array.from(blk.querySelectorAll('button.task')).indexOf(box)
+    const oldFrom = tables.sourceRange(blk).from
+    const delta = editing ? editing.editor.getText().length - editing.originalLength : 0
+    const expectedFrom = editing && oldFrom > editing.from ? oldFrom + delta : oldFrom
+    tables.finish()
     endEdit() // another block being edited: finish it first, so this block's place in the file is current
-    const from = Number(blk.dataset.from)
-    const to = Number(blk.dataset.to)
-    const boxes = Array.from(blk.querySelectorAll('button.task'))
-    const marks = from >= 0 && to <= current.length ? taskMarks(current.slice(from, to)) : []
-    const at = from + (marks[boxes.indexOf(box)] ?? -1)
-    const next = marks.length === boxes.length ? toggleTask(current, at) : null
-    if (next === null) {
-      startEdit(blk, 'start') // the boxes and the Markdown do not line up: edit it by hand
+    const liveBlk = blk.isConnected ? blk : blockAt(expectedFrom, true)
+    const liveBox = blk.isConnected ? box : liveBlk?.querySelectorAll<HTMLButtonElement>('button.task')[boxIndex]
+    if (!liveBlk || !liveBox) {
       return
     }
-    if ((current[at] !== ' ') !== box.classList.contains('done')) {
+    const from = Number(liveBlk.dataset.from)
+    const to = Number(liveBlk.dataset.to)
+    const boxes = Array.from(liveBlk.querySelectorAll('button.task'))
+    const marks = from >= 0 && to <= current.length ? taskMarks(current.slice(from, to)) : []
+    const at = from + (marks[boxes.indexOf(liveBox)] ?? -1)
+    const next = marks.length === boxes.length ? toggleTask(current, at) : null
+    if (next === null) {
+      startEdit(liveBlk, 'start') // the boxes and the Markdown do not line up: edit it by hand
+      return
+    }
+    if ((current[at] !== ' ') !== liveBox.classList.contains('done')) {
       draw(current) // the page is behind the file; show it as it is rather than guess
       return
     }
@@ -791,12 +822,12 @@ export async function mountViewer(options: {
     syncHistoryButtons()
     current = next
     save()
-    changedInPlace(blk)
+    changedInPlace(liveBlk)
     const done = next[at] !== ' '
-    box.classList.toggle('done', done)
-    box.classList.toggle('todo', !done)
-    box.setAttribute('aria-pressed', String(done))
-    box.setAttribute('aria-label', done ? 'Done' : 'To do')
+    liveBox.classList.toggle('done', done)
+    liveBox.classList.toggle('todo', !done)
+    liveBox.setAttribute('aria-pressed', String(done))
+    liveBox.setAttribute('aria-label', done ? 'Done' : 'To do')
   })
 
   // ---- undo and redo for the whole page (a block's own editor keeps history only while it is open)

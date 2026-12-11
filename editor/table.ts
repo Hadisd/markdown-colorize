@@ -84,8 +84,12 @@ export function parseTable(source: string): Table | null {
   }
 }
 
-/** A cell's text as one line of Markdown: line breaks become spaces and a bare | is escaped. */
-export const cellText = (text: string): string => text.replace(/\s*\r?\n\s*/g, ' ').trim().replace(/(?<!\\)\|/g, '\\|')
+/** A cell's text as one line of Markdown: line breaks become spaces and any unescaped | is escaped. */
+export const cellText = (text: string): string =>
+  text
+    .replace(/\s*\r?\n\s*/g, ' ')
+    .trim()
+    .replace(/(\\*)(\|)/g, (_all, slashes: string, pipe: string) => (slashes.length % 2 === 0 ? `${slashes}\\${pipe}` : `${slashes}${pipe}`))
 
 const dashes = (align: Align, width: number): string => {
   const n = Math.max(width, 3)
