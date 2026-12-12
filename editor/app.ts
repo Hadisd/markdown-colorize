@@ -13,6 +13,7 @@ import { fitsReplacement } from './blockRanges'
 import { icon } from './icon'
 import { createBlockPlacer } from './placeBlocks'
 import { start } from './sync'
+import { trackReadingPosition } from './readingPosition'
 
 // Orca does not tell a plugin frame which fonts the person picked, so fonts are plugin settings
 // (Settings → Plugins → Markdown Colorize). The toolbar buttons write the same settings.
@@ -905,6 +906,13 @@ export async function mountViewer(options: {
   })
 
   draw(current)
+  trackReadingPosition({
+    scroll,
+    content: docEl,
+    text: () => doc.value,
+    store: orca.storage,
+    locate: (input) => orca.plugin.request('colorize.locate', input)
+  })
   doc.onReplace((text) => {
     // The file changed somewhere else (an agent, another editor); your typing is already merged in.
     clearTimeout(redrawTimer)

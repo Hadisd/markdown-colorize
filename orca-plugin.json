@@ -135,6 +135,9 @@
   },
   "capabilities": [
     {
+      "kind": "storage:own"
+    },
+    {
       "kind": "settings:own"
     },
     {
