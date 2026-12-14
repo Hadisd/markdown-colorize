@@ -190,22 +190,6 @@ th { color: var(--cyan); background: color-mix(in srgb, var(--cyan) 9%, transpar
 #doc.editable td, #doc.editable th { cursor: text; }
 th.cell-editing, td.cell-editing { outline: 2px solid var(--lav); outline-offset: -2px; white-space: pre-wrap;
   font: .92em/1.5 var(--md-code-font, ui-monospace, monospace); color: var(--fg); caret-color: var(--lav); }
-/* ---- Print (Export → PDF): the document alone, every section open, in the light colors, as
-   paper is light. Blocks that cannot be split well stay on one page. ---- */
-@media print {
-  :root { --bg: #ffffff !important; --fg: #2b2f3a !important; color-scheme: light;
-    --v-pink: #d6003f !important; --v-orange: #c2410c !important; --v-yellow: #946200 !important; --v-green: #2f7d00 !important;
-    --v-cyan: #0369a1 !important; --v-blue: #1d4ed8 !important; --v-lav: #6d28d9 !important; --v-mint: #047857 !important; }
-  :root:not(.vivid) { --soft: 60% !important; }
-  html, body, #shell, #main, #scroll { height: auto !important; display: block !important; overflow: visible !important; }
-  #bar, #find, #outline, .table-menu, button.fold, .copy { display: none !important; }
-  .fold-hidden { display: block !important; }
-  .blk.folded > :is(h1, h2, h3, h4, h5, h6)::after { content: none !important; }
-  #doc { padding: 0 !important; max-width: none !important; }
-  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  pre, table, img, .diagram, .callout, .katex-display, .math-block { break-inside: avoid; }
-  h1, h2, h3, h4, h5, h6 { break-after: avoid; }
-}
 .table-menu { position: fixed; z-index: 20; display: flex; flex-direction: column; min-width: 170px; padding: 4px;
   background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .35);
   font: 13px/1.3 var(--md-text-font, ui-sans-serif, system-ui, sans-serif); }
