@@ -16,6 +16,7 @@ import { start } from './sync'
 import { documentIdentity, readLocation, trackReadingPosition } from './readingPosition'
 import { mountFolding } from './fold'
 import { mountOutlineTree } from './outlineTree'
+import { documentTitle, exportHtml } from './exportDoc'
 import { fingerprintText, textSize } from './fingerprint'
 
 // Orca does not tell a plugin frame which fonts the person picked, so fonts are plugin settings
@@ -113,6 +114,9 @@ export async function mountViewer(options: {
     unfold: icon('<path d="M4.5 6 8 2.5 11.5 6M4.5 10 8 13.5l3.5-3.5"/>')
   }
   let foldAllNext: 'fold' | 'unfold' | '' = ''
+  // Export (an arrow out of a tray): an HTML file, or Print for a PDF.
+  const exportBtn = el('button', { type: 'button', class: 'icon', title: 'Export as HTML or PDF', 'aria-label': 'Export', 'aria-haspopup': 'menu' })
+  exportBtn.innerHTML = icon('<path d="M8 10V2.5M5 5.5l3-3 3 3M3 9.5v3.5h10V9.5"/>')
   // Outline last, at the right edge, beside the outline it opens.
   bar.append(info, el('span', { class: 'grow' }), themeBtn, widthBtn, paletteBtn, foldAllBtn, outlineBtn)
   const main = el('div', { id: 'main' })
@@ -418,6 +422,7 @@ export async function mountViewer(options: {
   undoBtn.hidden = redoBtn.hidden = !canEdit
   bar.insertBefore(undoBtn, themeBtn)
   bar.insertBefore(redoBtn, themeBtn)
+  bar.insertBefore(exportBtn, themeBtn)
   const syncHistoryButtons = (): void => {
     undoBtn.disabled = !history.canUndo
     redoBtn.disabled = !history.canRedo
@@ -915,6 +920,78 @@ export async function mountViewer(options: {
     if (key === 'z' || key === 'y') {
       event.preventDefault()
       stepHistory(key === 'y' || event.shiftKey ? 'redo' : 'undo')
+    }
+  })
+
+  // ---- export: the page as a standalone HTML file (Orca's save dialog), or Print, where the
+  // system dialog saves a PDF. Either way every section shows, folded or not.
+  let exportMenu: HTMLElement | null = null
+  const closeExportMenu = (): void => {
+    exportMenu?.remove()
+    exportMenu = null
+    exportBtn.setAttribute('aria-expanded', 'false')
+  }
+  const fileName = async (): Promise<string> => {
+    const { files } = await located
+    const base = files.length === 1 ? (files[0].split(/[\\/]/).pop() ?? '').replace(/\.(md|mdx|markdown)$/i, '') : ''
+    return base || documentTitle(docEl, '').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 80) || 'document'
+  }
+  const exportHtmlFile = async (): Promise<void> => {
+    tables.finish()
+    endEdit()
+    const name = await fileName()
+    const html = await exportHtml(docEl, { css: CSS, katexCss: KATEX_CSS, title: documentTitle(docEl, name), anchorPrefix: ANCHOR_PREFIX })
+    try {
+      await orca.files?.saveAs({ suggestedName: `${name}.html`, mimeType: 'text/html', data: html })
+    } catch (error) {
+      console.warn('[Markdown Colorize] could not save the HTML file', error)
+    }
+  }
+  const printPage = (): void => {
+    tables.finish()
+    endEdit()
+    window.print()
+  }
+  exportBtn.addEventListener('click', () => {
+    if (exportMenu) {
+      closeExportMenu()
+      return
+    }
+    const menu = el('div', { class: 'table-menu', role: 'menu' })
+    const item = (label: string, run: () => void | Promise<void>): void => {
+      const b = el('button', { type: 'button', role: 'menuitem' }, label)
+      b.addEventListener('click', () => {
+        closeExportMenu()
+        void run()
+      })
+      menu.append(b)
+    }
+    if (orca.files) item('HTML file…', exportHtmlFile) // the save dialog is in the desktop app only
+    item('PDF (Print…)', printPage)
+    const r = exportBtn.getBoundingClientRect()
+    menu.style.top = `${r.bottom + 4}px`
+    menu.style.right = `${Math.max(4, window.innerWidth - r.right)}px`
+    menu.addEventListener('keydown', (e) => {
+      const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button'))
+      const at = items.indexOf(document.activeElement as HTMLButtonElement)
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus()
+      }
+    })
+    document.body.append(menu)
+    exportMenu = menu
+    exportBtn.setAttribute('aria-expanded', 'true')
+    menu.querySelector('button')?.focus()
+  })
+  document.addEventListener('mousedown', (e) => {
+    const t = e.target as Node
+    if (exportMenu && !exportMenu.contains(t) && !exportBtn.contains(t)) closeExportMenu()
+  }, true)
+  document.addEventListener('keydown', (e) => {
+    if (exportMenu && e.key === 'Escape') {
+      closeExportMenu()
+      exportBtn.focus()
     }
   })
 
