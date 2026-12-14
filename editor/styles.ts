@@ -100,10 +100,30 @@ pre::-webkit-scrollbar-corner, .math-block::-webkit-scrollbar-corner, .diagram::
   background: transparent;
 }
 #outline[hidden] { display: none; }
-#outline a { display: block; padding: 2px 8px; color: var(--dim); text-decoration: none; border-radius: 4px; }
+#outline a { display: flex; align-items: baseline; gap: 7px; padding: 3px 8px; color: var(--dim); text-decoration: none; border-radius: 4px; }
+/* The header stays at the top while a long outline scrolls under it; it covers the panel's top padding too. */
+#outline .outline-head { position: sticky; top: -16px; z-index: 1; margin-top: -16px; padding: 16px 8px 10px 14px; background: var(--bg); color: var(--lav);
+  font: 650 11px/1.4 var(--md-code-font, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; }
+/* Each level's tag has the color its headings have on the page (H1 pink, H2 orange...). */
+#outline .lvl { flex: none; min-width: 1.6em; font: 650 10.5px/1 var(--md-code-font, ui-monospace, monospace); opacity: .8; }
+#outline a.current .lvl, #outline a:hover .lvl { opacity: 1; }
+#outline .d1 .lvl { color: var(--pink); } #outline .d2 .lvl { color: var(--orange); } #outline .d3 .lvl { color: var(--yellow); }
+#outline .d4 .lvl { color: var(--green); } #outline .d5 .lvl { color: var(--cyan); } #outline .d6 .lvl { color: var(--lav); }
+#outline .outline-none { margin: 0; padding: 3px 8px; color: var(--dim); font-style: italic; }
 #outline a:hover { color: var(--fg); background: var(--code-bg); }
-#outline a.d2 { padding-left: 18px; } #outline a.d3 { padding-left: 28px; }
-#outline a.d4, #outline a.d5, #outline a.d6 { padding-left: 38px; }
+/* Each entry is indented by its level, with room on its left for the › that collapses the entries under it. */
+#outline .orow { position: relative; --ind: 24px; }
+#outline .orow.d2 { --ind: 34px; } #outline .orow.d3 { --ind: 44px; }
+#outline .orow.d4, #outline .orow.d5, #outline .orow.d6 { --ind: 54px; }
+#outline .orow > a { padding-left: var(--ind); }
+#outline .orow.ohidden { display: none; }
+#outline .ofold { position: absolute; left: calc(var(--ind) - 19px); top: 50%; transform: translateY(-50%); width: 16px; height: 16px;
+  padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dim); cursor: pointer; display: flex;
+  align-items: center; justify-content: center; z-index: 1; }
+#outline .ofold[hidden] { display: none; }
+#outline .ofold svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .12s; }
+#outline .orow.collapsed .ofold svg { transform: none; }
+#outline .ofold:hover { color: var(--fg); background: var(--code-bg); }
 @media (max-width: 760px) { #outline { display: none; } #doc { padding: 16px; } }
 
 h1, h2, h3, h4, h5, h6 { line-height: 1.3; margin: 1.5em 0 .5em; font-weight: 650; position: relative; }
@@ -113,8 +133,22 @@ h3 { color: var(--yellow); font-size: 1.22em; }
 h4 { color: var(--green); font-size: 1.05em; }
 h5 { color: var(--cyan); font-size: 1em; }
 h6 { color: var(--lav); font-size: .95em; font-style: italic; }
-.anchor { position: absolute; left: -1.1em; color: var(--dim); text-decoration: none; opacity: 0; font-weight: 400; }
-h1:hover .anchor, h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, h5:hover .anchor, h6:hover .anchor { opacity: .8; }
+/* The fold chevron has the margin left of a heading, where the # mark was; the mark stays in the
+   page for the outline and #links, out of sight. */
+.anchor { display: none; }
+
+/* ---- Folding: the chevron beside a heading hides the blocks under it (fold.ts) ---- */
+.fold { position: absolute; left: -22px; top: calc(.7em - 9px); width: 18px; height: 18px; padding: 0; border: 0;
+  border-radius: 4px; background: none; color: var(--dim); cursor: pointer; display: flex; align-items: center;
+  justify-content: center; opacity: 0; transition: opacity .12s; }
+.fold svg { transition: transform .12s; }
+.blk:hover .fold, .blk:focus .fold, .fold:focus-visible, .blk.folded .fold { opacity: .8; }
+.fold:hover { opacity: 1; color: var(--fg); background: var(--code-bg); }
+.blk.folded .fold svg { transform: rotate(-90deg); }
+.blk.fold-empty .fold, .blk.editing .fold { display: none; }
+.fold-hidden { display: none; }
+.blk.folded > :is(h1, h2, h3, h4, h5, h6)::after { content: " …"; color: var(--dim); font-weight: 400; }
+@media (max-width: 760px) { .fold { left: -16px; width: 14px; } }
 
 p { margin: .75em 0; }
 strong { color: var(--orange); font-weight: 650; }
@@ -220,7 +254,8 @@ sup.fn-ref a::before { content: "["; } sup.fn-ref a::after { content: "]"; }
 .fn-num { color: var(--lav); font-weight: 650; flex: none; }
 .fn-body { flex: 0 1 auto; min-width: 0; } .fn-body > :first-child { margin-top: 0; } .fn-body > :last-child { margin-bottom: 0; }
 .fn-back { text-decoration: none; color: var(--lav); white-space: nowrap; }
-#outline a.current { color: var(--fg); background: var(--code-bg); box-shadow: inset 2px 0 0 var(--lav); }
+/* A straight bar on the left: square left corners, or the rounded ones bend it into a "(". */
+#outline a.current { color: var(--fg); background: var(--code-bg); box-shadow: inset 2px 0 0 var(--lav); border-radius: 0 4px 4px 0; }
 
 .callout { margin: 1em 0; padding: .6em 1em; border-left: 4px solid var(--c); border-radius: 0 8px 8px 0;
   background: color-mix(in srgb, var(--c) 9%, transparent); }

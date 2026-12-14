@@ -19,9 +19,10 @@ A colorful, editable view for Markdown and MDX files. It adds a **Colorized** vi
 - **Undo and redo** for the whole page (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` or the toolbar buttons): each editing session is one step. The steps are cleared if another tool changes the file.
 - **Keyboard:** Tab reaches the page, the arrow keys move between blocks, Enter edits the focused block, Esc leaves it, and the arrow keys carry on into the next block while editing. Tab indents a list item, and in a table it moves to the next cell (a new row after the last). Pasting a web address over selected text makes it a link.
 - **Find:** `Ctrl/Cmd+F` or the Find button searches the file, highlights every match, and steps through them with Enter and Shift+Enter.
-- **Outline** highlights the heading you are reading.
+- **Outline** lists the headings under a Sections header, each tagged with its level (H1, H2...) in the color its headings have, and highlights the one you are reading. The › beside an entry collapses the entries under it, in the outline only; collapsed entries are kept per document.
+- **Folding:** the chevron left of a heading folds the section under it, down to the next heading of the same or a higher level; with a heading focused, ← folds and → unfolds. The toolbar's Fold all button (chevrons pointing in) folds every heading (a lone title stays open), and turns into Unfold all while anything is folded. Folds are kept per document. Find, the outline and links open a folded section when they lead into it.
 - **Reading position** is saved per document and restored when returning to a tab, including when images and diagrams finish loading later.
-- **Toolbar:** a sun/moon button that switches between the dark and light theme, Narrow (a text column between the page edges) and Dim (a half-filled drop, which mutes every color), and the outline button (a list icon) at the right end. Full width and vivid colors are the defaults. Until the theme button is clicked the page follows Orca's theme; set **Light or dark** back to Auto in Settings to follow it again.
+- **Toolbar:** a sun/moon button that switches between the dark and light theme, Narrow (a text column between the page edges), Dim (a half-filled drop, which mutes every color), Fold all / Unfold all, and the outline button (a list icon) at the right end. Full width and vivid colors are the defaults. Until the theme button is clicked the page follows Orca's theme; set **Light or dark** back to Auto in Settings to follow it again.
 
 ## Screenshots
 

@@ -76,8 +76,10 @@ export function mountFind(parts: {
   bar: HTMLElement
   before: HTMLElement
   docEl: HTMLElement
+  /** Opens a folded section before jumping to a match inside it. */
+  reveal?: (node: Node) => void
 }): Find {
-  const { bar, before, docEl } = parts
+  const { bar, before, docEl, reveal } = parts
   const mk = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text = ''): HTMLElementTagNameMap[K] => {
     const node = document.createElement(tag)
     for (const [k, v] of Object.entries(attrs)) {
@@ -123,6 +125,7 @@ export function mountFind(parts: {
         selection?.removeAllRanges()
         selection?.addRange(range) // no highlight support: select the match instead
       }
+      reveal?.(range.startContainer)
       range.startContainer.parentElement?.scrollIntoView({ block: 'center', inline: 'nearest' })
     }
   }

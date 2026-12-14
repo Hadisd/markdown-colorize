@@ -12,9 +12,22 @@ export function readPosition(value: unknown): ReadingPosition | null {
 
 /** The SDK exposes text, not a document id. Prefer a uniquely located file; never pick an
  * arbitrary path when identical documents exist. Unsaved/unlocated documents use a text key. */
-export function positionKey(text: string, files: string[], root: string | null): string {
+export function documentIdentity(text: string, files: string[], root: string | null): string {
   const identity = files.length === 1 ? `file:${files[0]}` : `text:${root ?? ''}:${fingerprintText(text).hash}`
-  return `reading-position:v1:${fingerprintText(identity).hash}`
+  return fingerprintText(identity).hash
+}
+
+export function positionKey(text: string, files: string[], root: string | null): string {
+  return `reading-position:v1:${documentIdentity(text, files, root)}`
+}
+
+/** What `colorize.locate` answered, checked; a failed lookup is no file. */
+export function readLocation(result: unknown): { files: string[]; root: string | null } {
+  const r = result as { files?: unknown; root?: unknown } | null | undefined
+  return {
+    files: Array.isArray(r?.files) ? r.files.filter((f): f is string => typeof f === 'string') : [],
+    root: typeof r?.root === 'string' ? r.root : null
+  }
 }
 
 /** A frame can be destroyed on a tab switch. Save outside it, and restore a source block's
@@ -35,7 +48,7 @@ export function trackReadingPosition(options: {
   let timer: ReturnType<typeof setTimeout> | undefined
   const overflowAnchor = scroll.style.overflowAnchor
   let writing = Promise.resolve()
-  const blocks = (): HTMLElement[] => Array.from(content.querySelectorAll<HTMLElement>('.blk[data-from]'))
+  const blocks = (): HTMLElement[] => Array.from(content.querySelectorAll<HTMLElement>('.blk[data-from]:not(.fold-hidden)'))
   const capture = (): ReadingPosition => {
     const top = scroll.getBoundingClientRect().top
     const list = blocks()
@@ -99,9 +112,7 @@ export function trackReadingPosition(options: {
     let files: string[] = []
     let root: string | null = null
     try {
-      const result = await locate({ ...fingerprintText(initialText), ...textSize(initialText) }) as { files?: unknown; root?: unknown } | null
-      files = Array.isArray(result?.files) ? result.files.filter((f): f is string => typeof f === 'string') : []
-      root = typeof result?.root === 'string' ? result.root : null
+      ;({ files, root } = readLocation(await locate({ ...fingerprintText(initialText), ...textSize(initialText) })))
     } catch { /* A worker failure still allows a text-keyed position. */ }
     if (disposed) return
     key = positionKey(initialText, files, root)

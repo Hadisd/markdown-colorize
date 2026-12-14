@@ -13,7 +13,10 @@ import { fitsReplacement } from './blockRanges'
 import { icon } from './icon'
 import { createBlockPlacer } from './placeBlocks'
 import { start } from './sync'
-import { trackReadingPosition } from './readingPosition'
+import { documentIdentity, readLocation, trackReadingPosition } from './readingPosition'
+import { mountFolding } from './fold'
+import { mountOutlineTree } from './outlineTree'
+import { fingerprintText, textSize } from './fingerprint'
 
 // Orca does not tell a plugin frame which fonts the person picked, so fonts are plugin settings
 // (Settings → Plugins → Markdown Colorize). The toolbar buttons write the same settings.
@@ -102,8 +105,16 @@ export async function mountViewer(options: {
     light: '<path d="M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1z"/>'
   }
   let themeIcon = ''
+  // Fold all (chevrons pointing in) or Unfold all (pointing out), whichever the page can do next.
+  const foldAllBtn = el('button', { type: 'button', class: 'icon' })
+  foldAllBtn.hidden = true
+  const FOLD_ICONS = {
+    fold: icon('<path d="M4.5 2.5 8 6l3.5-3.5M4.5 13.5 8 10l3.5 3.5"/>'),
+    unfold: icon('<path d="M4.5 6 8 2.5 11.5 6M4.5 10 8 13.5l3.5-3.5"/>')
+  }
+  let foldAllNext: 'fold' | 'unfold' | '' = ''
   // Outline last, at the right edge, beside the outline it opens.
-  bar.append(info, el('span', { class: 'grow' }), themeBtn, widthBtn, paletteBtn, outlineBtn)
+  bar.append(info, el('span', { class: 'grow' }), themeBtn, widthBtn, paletteBtn, foldAllBtn, outlineBtn)
   const main = el('div', { id: 'main' })
   const scroll = el('div', { id: 'scroll' })
   const docEl = el('article', { id: 'doc' })
@@ -112,7 +123,40 @@ export async function mountViewer(options: {
   main.append(scroll, outline)
   shell.append(bar, main)
   document.body.append(shell)
-  const find = mountFind({ bar, before: themeBtn, docEl })
+  // Folds and collapsed outline entries are kept per document, under the same identity as the
+  // reading position, once the file is found (`located` below).
+  let identify: (id: Promise<string>) => void = () => {}
+  const identity = new Promise<string>((resolve) => (identify = resolve))
+  const keptAs = (kind: string) => identity.then((id) => ({ store: orca.storage, key: `${kind}:v1:${id}` }))
+  const tree = mountOutlineTree(outline, { storage: keptAs('outline') })
+  const folds = mountFolding({
+    docEl,
+    storage: keptAs('folds'),
+    onChange: ({ folded, foldable }) => {
+      foldAllBtn.hidden = !foldable && !folded
+      const next = folded ? 'unfold' : 'fold'
+      if (next === foldAllNext) return
+      foldAllNext = next
+      foldAllBtn.innerHTML = FOLD_ICONS[next]
+      foldAllBtn.title = next === 'fold' ? 'Fold all sections' : 'Unfold all sections'
+      foldAllBtn.setAttribute('aria-label', foldAllBtn.title)
+    }
+  })
+  foldAllBtn.addEventListener('click', () => {
+    // Keep the place you are reading: the block at the top, or after Fold all the heading it is under.
+    const top = scroll.getBoundingClientRect().top
+    const list = Array.from(docEl.querySelectorAll<HTMLElement>('.blk:not(.fold-hidden)'))
+    const anchor = list.find((b) => b.getBoundingClientRect().bottom > top)
+    const offset = anchor ? anchor.getBoundingClientRect().top - top : 0
+    folds.setAll(foldAllNext === 'fold')
+    let target: Element | null = anchor ?? null
+    while (target && (!target.classList.contains('blk') || target.classList.contains('fold-hidden'))) target = target.previousElementSibling
+    if (target) {
+      const moved = target === anchor ? offset : 0
+      scroll.scrollTop += target.getBoundingClientRect().top - top - moved
+    }
+  })
+  const find = mountFind({ bar, before: themeBtn, docEl, reveal: (node) => folds.reveal(node) })
   // Images come from the plugin's worker; the document's text lets it find which file this is.
   const images = createImageLoader({
     request: (name, input) =>
@@ -134,6 +178,7 @@ export async function mountViewer(options: {
       const atEnd = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2
       // The headings the outline lists, which have a # anchor; an <h2 id="..."> written in HTML has none.
       const headings = Array.from(docEl.querySelectorAll<HTMLElement>(':is(h1, h2, h3, h4, h5, h6) > a.anchor'), (a) => a.parentElement as HTMLElement)
+        .filter((h) => !h.closest('.fold-hidden')) // a folded section's headings have no place on screen
       let id = headings[0]?.id ?? '' // above the first heading, the first one is marked
       for (const h of headings) {
         const top = h.getBoundingClientRect().top
@@ -142,13 +187,7 @@ export async function mountViewer(options: {
         }
         id = h.id
       }
-      outline.querySelectorAll<HTMLElement>('a').forEach((a) => {
-        const on = `${ANCHOR_PREFIX}${a.getAttribute('data-href')?.slice(1)}` === id
-        if (on && !a.classList.contains('current')) {
-          a.scrollIntoView({ block: 'nearest' }) // keep the marked heading in view in a long outline
-        }
-        a.classList.toggle('current', on)
-      })
+      tree.mark(id.slice(ANCHOR_PREFIX.length))
     })
   }
   scroll.addEventListener('scroll', spy, { passive: true })
@@ -236,7 +275,7 @@ export async function mountViewer(options: {
     `<div class="blk" tabindex="-1" data-from="${b.from + shift}" data-to="${b.to + shift}">${b.html}</div>`
   const ensureTabStop = (): void => {
     if (!docEl.querySelector('.blk[tabindex="0"]')) {
-      docEl.querySelector<HTMLElement>('.blk')?.setAttribute('tabindex', '0')
+      docEl.querySelector<HTMLElement>('.blk:not(.fold-hidden)')?.setAttribute('tabindex', '0')
     }
   }
   let shownToc = ''
@@ -247,9 +286,7 @@ export async function mountViewer(options: {
       return
     }
     shownToc = key
-    outline.replaceChildren(
-      ...toc.map((h) => el('a', { href: `#${h.id}`, 'data-href': `#${h.id}`, class: `d${h.depth}` }, h.text))
-    )
+    tree.show(toc)
     spy()
   }
   let shownWords = 0
@@ -275,6 +312,7 @@ export async function mountViewer(options: {
     const keep = scroll.scrollTop
     if (text.trim() === '') {
       docEl.innerHTML = EMPTY
+      folds.refresh()
       showOutline([])
       showInfo(0)
       definitions = ''
@@ -293,6 +331,7 @@ export async function mountViewer(options: {
       return
     }
     placeBlocks(rendered.blocks) // raw HTML in it is already cleaned
+    folds.refresh() // before the scroll position is put back: folded sections take no room
     definitions = rendered.definitions
     showOutline(rendered.toc)
     showInfo(rendered.words)
@@ -335,6 +374,7 @@ export async function mountViewer(options: {
       }
       // As on GitHub, #Install also finds #install.
       const target = document.getElementById(ANCHOR_PREFIX + id) ?? document.getElementById(ANCHOR_PREFIX + id.toLowerCase())
+      folds.reveal(target)
       target?.scrollIntoView({ block: 'start' })
     } else if (/^(https?:|mailto:)/i.test(url)) {
       void orca.shell?.openExternal(url)
@@ -342,6 +382,12 @@ export async function mountViewer(options: {
   })
 
   const doc = await start()
+  // Which file this is, asked once: the reading position and the folds are kept under it.
+  const firstText = doc.value
+  const located = Promise.resolve()
+    .then(() => orca.plugin.request('colorize.locate', { ...fingerprintText(firstText), ...textSize(firstText) }))
+    .then(readLocation, () => readLocation(null))
+  identify(located.then(({ files, root }) => documentIdentity(firstText, files, root)))
   const eol = doc.value.includes('\r\n') ? '\r\n' : '\n' // line endings are kept as the file had them
   const norm = (t: string): string => t.replace(/\r\n?/g, '\n')
   let current = norm(doc.value)
@@ -429,6 +475,7 @@ export async function mountViewer(options: {
       return
     }
     const { el: box, editor, from, to, editFrom, originalLength, originalHtml, hadNote, restore, stop } = editing
+    const wasFolded = folds.isFolded(box) // a folded heading stays folded when its text changes
     const delta = editor.getText().length - originalLength
     const text = current.slice(from, to + delta)
     editing = null
@@ -470,6 +517,7 @@ export async function mountViewer(options: {
       if (changed && (!page || !fitsReplacement(page.blocks, from, to + delta, pieces))) {
         clearTimeout(redrawTimer)
         draw(current)
+        if (wasFolded) folds.fold(blockAt(editFrom))
         if (focusResult) blockAt(editFrom, true)?.focus()
         return
       }
@@ -488,6 +536,7 @@ export async function mountViewer(options: {
     if (!docEl.querySelector('.blk')) {
       docEl.innerHTML = EMPTY
     }
+    if (wasFolded) folds.fold(blockAt(editFrom))
     void renderDiagrams(docEl)
     showImages(docEl, images)
     find.refresh()
@@ -604,7 +653,7 @@ export async function mountViewer(options: {
   /** The block above or below `box` that the arrow keys can move into, if any. */
   const neighbor = (box: HTMLElement, direction: 'up' | 'down'): HTMLElement | null => {
     let target = direction === 'down' ? box.nextElementSibling : box.previousElementSibling
-    while (target && !target.classList.contains('blk')) {
+    while (target && (!target.classList.contains('blk') || target.classList.contains('fold-hidden'))) {
       target = direction === 'down' ? target.nextElementSibling : target.previousElementSibling
     }
     return target instanceof HTMLElement && !target.classList.contains('blk-empty') ? target : null
@@ -653,7 +702,7 @@ export async function mountViewer(options: {
    *  nearest block: its start from above, its end from below, the line at that height from the side.
    *  Below the last block there is none, and a press there starts a new block at the end of the file. */
   const blockNear = (x: number, y: number): Near | null => {
-    const blocks = Array.from(docEl.querySelectorAll<HTMLElement>('.blk'))
+    const blocks = Array.from(docEl.querySelectorAll<HTMLElement>('.blk:not(.fold-hidden)'))
     const last = blocks[blocks.length - 1]
     if (!last || y > last.getBoundingClientRect().bottom) {
       return null
@@ -849,6 +898,7 @@ export async function mountViewer(options: {
     const touched = Array.from(docEl.querySelectorAll<HTMLElement>('.blk')).find(
       (b) => Number(b.dataset.from) <= result.at && result.at <= Number(b.dataset.to)
     )
+    folds.reveal(touched)
     touched?.scrollIntoView({ block: 'nearest' })
   }
   undoBtn.addEventListener('click', () => stepHistory('undo'))
@@ -869,7 +919,7 @@ export async function mountViewer(options: {
   })
 
   // ---- keyboard: Tab reaches the page, arrows move between blocks, Enter edits the one in focus
-  const blocksList = (): HTMLElement[] => Array.from(docEl.querySelectorAll<HTMLElement>('.blk'))
+  const blocksList = (): HTMLElement[] => Array.from(docEl.querySelectorAll<HTMLElement>('.blk:not(.fold-hidden)'))
   docEl.addEventListener('focusin', (event) => {
     const t = event.target as HTMLElement
     if (t.classList?.contains('blk')) {
@@ -911,7 +961,7 @@ export async function mountViewer(options: {
     content: docEl,
     text: () => doc.value,
     store: orca.storage,
-    locate: (input) => orca.plugin.request('colorize.locate', input)
+    locate: () => located
   })
   doc.onReplace((text) => {
     // The file changed somewhere else (an agent, another editor); your typing is already merged in.
