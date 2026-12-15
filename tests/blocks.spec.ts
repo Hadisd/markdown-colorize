@@ -369,3 +369,17 @@ test('the outline pass finds every heading a full render draws, also in lists, q
     assert.deepEqual(ids(renderBlocks(text, { metaOnly: true })), ids(full), 'from the heading cache: ' + text)
   }
 })
+
+test('a tilde before a code span keeps the code span and makes no strikethrough', () => {
+  const html = renderBlocks('~`14–15` replaced by `~2.5–2.7` molecules, ~`22` within `0.60 nm`.').blocks[0].html
+  assert.match(html, /~<code[^>]*>14–15<\/code>/)
+  assert.match(html, /<code[^>]*>~2\.5–2\.7<\/code>/)
+  assert.match(html, /~<code[^>]*>22<\/code>/)
+  assert.match(html, /<code[^>]*>0\.60 nm<\/code>/)
+  assert.doesNotMatch(html, /<del>/)
+})
+
+test('images on their own lines inside HTML keep the gap between them', () => {
+  const html = renderBlocks('<div align="center">\n\n<img src="a.png" />\n\n<img src="b.png" />\n\n</div>\n').blocks.map((b) => b.html).join('')
+  assert.match(html, /data-img="a\.png"[^]*?<\/span>\s+<span class="img-ph"[^>]*data-img="b\.png"/)
+})

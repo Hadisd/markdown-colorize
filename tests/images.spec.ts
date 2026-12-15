@@ -33,7 +33,7 @@ test('render: HTML that wraps blocks stays one element, as on GitHub', () => {
   const { blocks } = renderBlocks(centered)
   assert.equal(blocks.length, 2)
   assert.equal(centered.slice(blocks[0].from, blocks[0].to), centered.slice(0, centered.indexOf('</p>') + 4))
-  assert.match(blocks[0].html, /^<p align="center">[\s\S]*data-img="\.claude-plugin\/icon\.png"[\s\S]*<\/p>$/)
+  assert.match(blocks[0].html, /^<p align="center">[\s\S]*data-img="\.claude-plugin\/icon\.png"[\s\S]*<\/p>\n?$/)
   // Markdown inside: a <details> with a list, a centered <div> with badges.
   const details = renderBlocks('<details>\n<summary>More</summary>\n\n- a\n- b\n\n</details>\n').blocks
   assert.equal(details.length, 1)

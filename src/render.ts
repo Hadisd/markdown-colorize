@@ -828,7 +828,9 @@ const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, no
           }
           return `<div class="codeblock mdx-jsx"><div class="code-head"><span>jsx</span></div><pre><code class="hljs">${highlight(text.replace(/\n+$/, ''), 'xml')}</code></pre></div>\n`
         }
-        return cleanHtml(text)
+        // marked 16+ trims a block's line ending; keep one, so images on their own lines keep a gap.
+        const html = cleanHtml(text)
+        return block && !html.endsWith('\n') ? `${html}\n` : html
       },
       table(token: Tokens.Table): string {
         const head = token.header
@@ -1157,7 +1159,8 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
   const { md, addHeadingText } = makeMarked(toc, new Map(), mdx, scanNotes(text), text)
   // Splitting and finding definitions only require block tokens. Inline parsing is done later,
   // with the reference definitions each piece actually uses.
-  const lexBlocks = (src: string): Token[] => new md.Lexer(md.defaults).blockTokens(src)
+  // marked 16+ gives each definition a `def` token; drop them, as `gap` finds definitions itself.
+  const lexBlocks = (src: string): Token[] => new md.Lexer(md.defaults).blockTokens(src).filter((t) => t.type !== 'def')
   const blocks: Block[] = []
   const front = FRONT_MATTER.exec(text)
   let base = 0
