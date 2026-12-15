@@ -114,6 +114,15 @@ $$
 \end{equation}
 ```
 
+## Mixed inline
+
+Code, math and bold in one list, with a `~` before a code span.
+
+* **Weekend bread (one loaf):**
+  * Mix ~`500 g` flour with `350 g` water, then rest it for `30 min`.
+  * Knead ~`10` minutes until smooth; hydration is $\frac{350}{500} = 70\%$, so the dough feels **soft** but not **sticky**.
+  * Bake at `~230 °C` for ~`35–40` minutes, until the crust is deep brown and the loaf sounds hollow.
+
 ---
 
 Last line, with an image placeholder: ![Logo](images/logo.png)
