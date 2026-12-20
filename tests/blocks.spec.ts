@@ -383,3 +383,18 @@ test('images on their own lines inside HTML keep the gap between them', () => {
   const html = renderBlocks('<div align="center">\n\n<img src="a.png" />\n\n<img src="b.png" />\n\n</div>\n').blocks.map((b) => b.html).join('')
   assert.match(html, /data-img="a\.png"[^]*?<\/span>\s+<span class="img-ph"[^>]*data-img="b\.png"/)
 })
+
+test('an image written in as data is not counted as words', () => {
+  const data = 'data:image/png;base64,' + 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='.repeat(50)
+  const page = `Two words.\n\n![Figure one](${data})\n\n<img src="${data}" alt="x">\n`
+  assert.equal(renderBlocks(page).words, renderBlocks('Two words.\n\n![Figure one]()\n\n<img src="" alt="x">\n').words)
+  assert.equal(countBlockWords('Two words.\n\n', '\n')(`![Figure one](${data})`), renderBlocks('Two words.\n\n![Figure one]()\n').words)
+})
+
+test('a heading is found on any line of a block, and not inside a long line', () => {
+  const long = 'x'.repeat(200_000) + ' # not a heading'
+  const html = renderBlocks(`> quote\n> ## Quoted heading\n\n${long}\n\nSetext\n---\n`).blocks.map((b) => b.html).join('')
+  assert.match(html, /<h2 id="user-content-quoted-heading"/)
+  assert.match(html, /<h2 id="user-content-setext"/)
+  assert.doesNotMatch(html, /<h1[^>]*>not a heading/)
+})

@@ -562,7 +562,7 @@ const footnoteExtensions = (notes: Notes): TokenizerAndRendererExtension[] => no
       const back = `<a class="fn-back" href="#fnref-${id}" data-href="#fnref-${id}" title="Back to the text">↩</a>`
       // The link ends the note's last paragraph, as on GitHub. Beside the body it would sit level
       // with the first line, past the widest one, when the note has more than one paragraph.
-      const body = this.parser.parse(token.tokens ?? []).replace(/\s+$/, '')
+      const body = this.parser.parse(token.tokens ?? []).trimEnd()
       const end = body.endsWith('</p>') ? `${body.slice(0, -4)} ${back}</p>` : `${body}${back}`
       return (
         `<div class="fn-def" id="${ANCHOR_PREFIX}fn-${id}"><span class="fn-num">${notes.number.get(label)}</span>` +
@@ -1086,13 +1086,30 @@ const blockHeadings = new Map<string, HeadingText[]>()
 // (numbered across the page) and footnote numbers. Every other block is kept, so a redraw parses
 // only what changed. Limited by size, like the highlight cache.
 const MAX_BLOCK_CHARS = 8_000_000
+// A file larger than that (images written in as data) gets room for itself, up to this, or every
+// redraw would push out each block before it is needed again and parse the whole file.
+const MAX_BLOCK_CHARS_LARGE = 64_000_000
+let blockCharsBudget = MAX_BLOCK_CHARS
 const MAX_BLOCKS = 20_000
 const blockHtmlCache = new Map<string, string>()
 let blockHtmlChars = 0
 
 // A line that can be a heading: an ATX mark or a setext underline after any quote marks, list
 // markers and indentation. A `#` in code or a link is not one, so such blocks are cached too.
-const HEADING_LINE = /^(?:[ \t>]|[*+-](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[[ xX]\](?=[ \t]))*#|^[ \t>]*(?:=+|-+)[ \t]*$/m
+const HEADING_START = /(?:[ \t>]|[*+-](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[[ xX]\](?=[ \t]))*#|[ \t>]*(?:=+|-+)[ \t]*(?:\n|$)/y
+
+/** Whether a line of `text` can be a heading. Tried at line starts only: an /m regex would try
+ *  every character of a long line, such as an image written in as data. */
+const hasHeadingLine = (text: string): boolean => {
+  for (let at = 0; at <= text.length; ) {
+    HEADING_START.lastIndex = at
+    if (HEADING_START.test(text)) return true
+    const next = text.indexOf('\n', at)
+    if (next < 0) return false
+    at = next + 1
+  }
+  return false
+}
 
 const cachedBlockHtml = (key: string, parse: () => string): string => {
   const cached = blockHtmlCache.get(key)
@@ -1103,9 +1120,9 @@ const cachedBlockHtml = (key: string, parse: () => string): string => {
   }
   const html = parse()
   const size = key.length + html.length
-  if (size <= MAX_BLOCK_CHARS / 16) {
+  if (size <= blockCharsBudget / 16) {
     for (const [oldKey, oldHtml] of blockHtmlCache) {
-      if (blockHtmlChars + size <= MAX_BLOCK_CHARS && blockHtmlCache.size < MAX_BLOCKS) break
+      if (blockHtmlChars + size <= blockCharsBudget && blockHtmlCache.size < MAX_BLOCKS) break
       blockHtmlCache.delete(oldKey)
       blockHtmlChars -= oldKey.length + oldHtml.length
     }
@@ -1116,7 +1133,15 @@ const cachedBlockHtml = (key: string, parse: () => string): string => {
 }
 
 
-const countWords = (text: string): number => (text.match(/[\p{L}\p{N}'’-]+/gu) ?? []).length
+// An image written into the file as data (`data:image/png;base64,…`) is not words. Converted
+// documents can hold megabytes of it, which would also make counting slow.
+const DATA_URL = /\bdata:[\w.+-]+\/[\w.+-]+(?:;[\w.+-]+=[^;,\s)]*)*;base64,[A-Za-z0-9+/=]+/g
+
+const countWords = (text: string): number => {
+  let n = 0
+  for (const part of text.split(DATA_URL)) n += (part.match(/[\p{L}\p{N}'’-]+/gu) ?? []).length
+  return n
+}
 
 const FRONT_MATTER = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/
 
@@ -1155,6 +1180,9 @@ export function countBlockWords(before: string, after: string): (block: string) 
 export function renderBlocks(source: string, options: RenderOptions = {}): BlockRender {
   const mdx = options.mdx === true
   const text = source.replace(/\r\n?/g, '\n')
+  // Each block is kept with its HTML, which holds a data image again: about three times the file.
+  // Only grown: an edited block drawn on its own must not shrink it and push the page out.
+  blockCharsBudget = Math.min(MAX_BLOCK_CHARS_LARGE, Math.max(blockCharsBudget, text.length * 3))
   const toc: TocEntry[] = []
   const { md, addHeadingText } = makeMarked(toc, new Map(), mdx, scanNotes(text), text)
   // Splitting and finding definitions only require block tokens. Inline parsing is done later,
@@ -1165,7 +1193,7 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
   const front = FRONT_MATTER.exec(text)
   let base = 0
   if (front) {
-    const raw = front[0].replace(/\s+$/, '')
+    const raw = front[0].trimEnd()
     blocks.push({
       from: 0,
       to: raw.length,
@@ -1179,7 +1207,7 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
   const pending: Piece[] = []
   for (const seg of segments) {
     if (seg.hoist) {
-      const raw = seg.text.replace(/\s+$/, '')
+      const raw = seg.text.trimEnd()
       const fence = seg.hoist === 'module' ? 'js mdx-module' : 'jsx mdx-jsx'
       // A fence longer than any run of backticks inside, so a ``` in the component cannot close it.
       const ticks = '`'.repeat(Math.max(3, ...Array.from(raw.matchAll(/`+/g), (m) => m[0].length + 1)))
@@ -1213,7 +1241,7 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
         break
       }
       if (token.type !== 'space') {
-        const trimmed = token.raw.replace(/\s+$/, '')
+        const trimmed = token.raw.trimEnd()
         const from = base + seg.offset + start
         found.push({ from, to: from + trimmed.length, source: trimmed, html: token.type === 'html' })
       }
@@ -1223,7 +1251,7 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
       pending.push(...joinWrappingHtml(found, text))
     } else {
       // The parser's pieces do not add up to the text, so offsets cannot be trusted: one block.
-      const whole = seg.text.replace(/\s+$/, '')
+      const whole = seg.text.trimEnd()
       if (whole.trim() !== '') {
         pending.push({ from: base + seg.offset, to: base + seg.offset + whole.length, source: whole })
       }
@@ -1246,7 +1274,7 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
     const markdown = used ? `${used}\n\n${p.source}` : p.source
     if (options.metaOnly) {
       // A footnote's text can hold a heading too, after its `[^1]:`.
-      if (HEADING_LINE.test(markdown) || markdown.includes('[^')) {
+      if (hasHeadingLine(markdown) || markdown.includes('[^')) {
         // Footnote marks change how a heading's text is read, and depend on the page: not kept.
         const key = markdown.includes('[^') ? null : switches + markdown
         let found = key === null ? undefined : blockHeadings.get(key)
@@ -1263,7 +1291,7 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
       continue
     }
     const parse = (): string => md.parse(markdown, { async: false }) as string
-    const pageWide = HEADING_LINE.test(markdown) || markdown.includes('[^')
+    const pageWide = hasHeadingLine(markdown) || markdown.includes('[^')
     blocks.push({ from: p.from, to: p.to, html: pageWide ? parse() : cachedBlockHtml(switches + markdown, parse) })
   }
   blocks.sort((a, b) => a.from - b.from)
