@@ -45,7 +45,7 @@ const decode = (data: string) => {
   return bytes
 }
 
-export type ImageLoader = {
+type ImageLoader = {
   /** Keep the images used by the page; release the rest, including unfinished requests. */
   retain(sources: Iterable<string>): void
   /** Drop cached web images, misses and pending requests (for when the remoteImages setting changes). */

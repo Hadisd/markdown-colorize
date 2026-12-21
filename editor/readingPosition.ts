@@ -3,7 +3,7 @@ import { fingerprintText, textSize } from './fingerprint'
 export type ReadingPosition = { top: number; from: number; offset: number }
 type Store = { get(key: string): Promise<unknown>; set(key: string, value: ReadingPosition): Promise<unknown> }
 
-export function readPosition(value: unknown): ReadingPosition | null {
+function readPosition(value: unknown): ReadingPosition | null {
   if (!value || typeof value !== 'object') return null
   const { top, from, offset } = value as ReadingPosition
   return Number.isFinite(top) && top >= 0 && Number.isInteger(from) && from >= 0 && Number.isFinite(offset)

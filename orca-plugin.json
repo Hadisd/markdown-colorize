@@ -55,7 +55,7 @@
       {
         "key": "codeFont",
         "title": "Code font",
-        "description": "Code font. Empty uses the system monospace font.",
+        "description": "Code font. Empty uses the font of Orca's editor.",
         "type": "string",
         "default": "",
         "maxLength": 128,

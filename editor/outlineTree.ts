@@ -4,7 +4,7 @@
 import { foldLayout } from './fold'
 import { icon } from './icon'
 
-export type OutlineHeading = { depth: number; text: string; id: string }
+type OutlineHeading = { depth: number; text: string; id: string }
 type Store = { get(key: string): Promise<unknown>; set(key: string, value: { ids: string[] }): Promise<unknown> }
 
 const CHEVRON = icon('<path d="M6 3.5 10.5 8 6 12.5"/>')

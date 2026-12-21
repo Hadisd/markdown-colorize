@@ -17,9 +17,13 @@ import { documentIdentity, readLocation, trackReadingPosition } from './readingP
 import { mountFolding } from './fold'
 import { mountOutlineTree } from './outlineTree'
 import { fingerprintText, textSize } from './fingerprint'
+import { sourceRange } from './format'
+import { drawnSelection, selectDrawn, textOffsets } from './drawnText'
+import { mountSelectionBar, type SelectionTarget } from './selectionBar'
+import { mountBlockMoving, moveRange, standsAlone } from './moveBlock'
 
-// Orca does not tell a plugin frame which fonts the person picked, so fonts are plugin settings
-// (Settings → Plugins → Markdown Colorize). The toolbar buttons write the same settings.
+// Fonts are plugin settings (Settings → Plugins → Markdown Colorize); with no code font set there,
+// code uses the font of Orca's own editor. The toolbar buttons write the same settings.
 type Mode = 'auto' | 'dark' | 'light'
 type Prefs = {
   outline: boolean
@@ -166,16 +170,26 @@ export async function mountViewer(options: {
 
   // The outline marks the heading you are reading.
   let spyFrame = 0
+  // The entry just clicked stays marked until the page scrolls: near the end of a file, or in one
+  // that fits the screen, its heading cannot reach the top.
+  let picked: { id: string; top: number; onTheWay: boolean } | null = null
   const spy = (): void => {
     cancelAnimationFrame(spyFrame)
     spyFrame = requestAnimationFrame(() => {
       if (outline.hidden) {
         return
       }
+      const arrived = picked !== null && Math.abs(scroll.scrollTop - picked.top) < 1
+      if (picked && arrived) picked.onTheWay = false
+      if (picked && (arrived || picked.onTheWay) && document.getElementById(ANCHOR_PREFIX + picked.id)) {
+        tree.mark(picked.id)
+        return
+      }
+      picked = null
       const box = scroll.getBoundingClientRect()
       const line = box.top + 24
       // At the very end the last headings can never reach the top, so any one in view counts.
-      const atEnd = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2
+      const atEnd = scroll.scrollTop > 0 && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2
       // The headings the outline lists, which have a # anchor; an <h2 id="..."> written in HTML has none.
       const headings = Array.from(docEl.querySelectorAll<HTMLElement>(':is(h1, h2, h3, h4, h5, h6) > a.anchor'), (a) => a.parentElement as HTMLElement)
         .filter((h) => !h.closest('.fold-hidden')) // a folded section's headings have no place on screen
@@ -191,7 +205,12 @@ export async function mountViewer(options: {
     })
   }
   scroll.addEventListener('scroll', spy, { passive: true })
+  scroll.addEventListener('scrollend', () => {
+    if (picked) picked.onTheWay = false // stopped short, by the wheel or a key
+    spy()
+  })
   let lastLook = ''
+  let orcaFont = '' // the font of Orca's editor, as a CSS list
   const applyPrefs = (): void => {
     const root = document.documentElement
     root.classList.toggle('vivid', prefs.vivid)
@@ -216,7 +235,7 @@ export async function mountViewer(options: {
     )
     root.style.setProperty(
       '--md-code-font',
-      fontStack(prefs.codeFont, 'ui-monospace, "SF Mono", Menlo, Consolas, monospace')
+      fontStack(prefs.codeFont, orcaFont || 'ui-monospace, "SF Mono", Menlo, Consolas, monospace')
     )
     const computed = getComputedStyle(root)
     const look = [prefs.mode, prefs.vivid, shown, prefs.textFont, prefs.fontSize, computed.backgroundColor, computed.color].join('|')
@@ -258,6 +277,18 @@ export async function mountViewer(options: {
   // Orca switching its theme (or rewriting <html>'s classes) must not undo "Auto", "Dark" or "Light".
   orca.on('theme', () => applyPrefs())
   new MutationObserver(() => applyPrefs()).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+  const useOrcaFont = (type: { cssFontFamily?: unknown }): void => {
+    orcaFont = typeof type?.cssFontFamily === 'string' ? type.cssFontFamily : ''
+    applyPrefs()
+  }
+  void (async () => {
+    try {
+      orca.on('editor.typography.changed', useOrcaFont)
+      useOrcaFont(await orca.host.call('editor.readTypography'))
+    } catch {
+      // An older Orca does not tell: the system's code font it is.
+    }
+  })()
   // A change made in Settings reaches every open Colorized tab.
   orca.settings.onDidChange(() => {
     void readPrefs().then((next) => {
@@ -294,6 +325,17 @@ export async function mountViewer(options: {
     if (shownWords === words) return
     shownWords = words
     info.textContent = words === 0 ? '' : `${words.toLocaleString()} words · ${Math.max(1, Math.round(words / 220))} min read`
+  }
+  let sayTimer: ReturnType<typeof setTimeout> | undefined
+  /** A short message in place of the word count. */
+  const say = (message: string): void => {
+    clearTimeout(sayTimer)
+    info.textContent = message
+    sayTimer = setTimeout(() => {
+      const words = shownWords
+      shownWords = -1
+      showInfo(words)
+    }, 4000)
   }
   const EMPTY = '<div class="blk blk-empty" tabindex="0" data-from="0" data-to="0"><p class="empty">This file is empty. Click to start writing.</p></div>'
   // The file's link reference definitions ([id]: url), for a block drawn again on its own.
@@ -342,6 +384,32 @@ export async function mountViewer(options: {
     find.refresh()
   }
 
+  // ---- a press while something is being edited. Closing a block or a table cell moves the page, so
+  // it waits for the release: closed on the press, the button or link under the pointer would slide
+  // away before the release, and the click would be lost.
+  let pressedOn: HTMLElement | null = null
+  let waiting: (() => void) | null = null
+  /** Runs `change` and scrolls so that `node` stays where it is on screen. */
+  const holdStill = (node: HTMLElement | null, change: () => void): void => {
+    const top = node && docEl.contains(node) ? node.getBoundingClientRect().top : null
+    change()
+    if (node?.isConnected && top !== null) scroll.scrollTop += node.getBoundingClientRect().top - top
+  }
+  const whenReleased = (close: () => void): void => {
+    if (pressedOn) waiting = close
+    else close()
+  }
+  const release = (): void => {
+    const [node, close] = [pressedOn, waiting]
+    pressedOn = waiting = null
+    if (close) holdStill(node, close)
+  }
+  main.addEventListener('pointerdown', (event) => {
+    if (event.button === 0) pressedOn = event.target as HTMLElement
+  }, true)
+  // After the mouseup and click handlers, which run in the same task.
+  for (const name of ['pointerup', 'pointercancel']) window.addEventListener(name, () => setTimeout(release), true)
+
   document.addEventListener('click', (event) => {
     const target = event.target as HTMLElement
     const copy = target.closest<HTMLButtonElement>('.copy')
@@ -372,10 +440,21 @@ export async function mountViewer(options: {
       } catch {
         // a bare % (#100%): the id as written
       }
+      release() // the block being edited closes first: that can move the heading
       // As on GitHub, #Install also finds #install.
       const target = document.getElementById(ANCHOR_PREFIX + id) ?? document.getElementById(ANCHOR_PREFIX + id.toLowerCase())
       folds.reveal(target)
-      target?.scrollIntoView({ block: 'start' })
+      if (target) {
+        // Jump there to learn how far it can scroll, then go back and glide.
+        const from = scroll.scrollTop
+        target.scrollIntoView({ block: 'start' })
+        const top = scroll.scrollTop
+        scroll.scrollTop = from
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+        scroll.scrollTo({ top, behavior: still ? 'auto' : 'smooth' })
+        picked = { id: target.id.slice(ANCHOR_PREFIX.length), top, onTheWay: top !== from }
+        spy()
+      }
     } else if (/^(https?:|mailto:)/i.test(url)) {
       void orca.shell?.openExternal(url)
     }
@@ -550,7 +629,8 @@ export async function mountViewer(options: {
     scheduleRedraw()
   }
 
-  type ClickLocation = { at: number; part?: PartHit }
+  /** For a click, where on screen the block's top was and, when known, the middle of the clicked line. */
+  type ClickLocation = { at: number; part?: PartHit; top?: number; line?: number }
   const startEdit = (blk: HTMLElement | null, location: 'start' | 'end' | ClickLocation = 'end'): void => {
     if (!canEdit) {
       return
@@ -643,11 +723,18 @@ export async function mountViewer(options: {
       const moved = event.relatedTarget as Node | null
       // Leaving the window is not leaving the block; stay in it until focus really moves.
       if (editing?.host === host && !(moved && host.contains(moved)) && (moved !== null || document.hasFocus())) {
-        endEdit()
+        whenReleased(() => {
+          if (editing?.host === host) endEdit()
+        })
       }
     }, { signal: stop.signal })
     editor.setCursor(cursor)
     editor.focus()
+    if (typeof location !== 'string' && location.top !== undefined) {
+      // Opened by a click: the line clicked stays under the pointer, or at least the block stays put.
+      const line = location.line === undefined ? null : editor.cursorLine()
+      scroll.scrollTop += line === null ? box.getBoundingClientRect().top - location.top : line - location.line!
+    }
   }
 
   /** The block above or below `box` that the arrow keys can move into, if any. */
@@ -724,6 +811,7 @@ export async function mountViewer(options: {
   // Store source positions before focusout can close the editor and move the clicked row.
   const locateClick = (blk: HTMLElement, target: HTMLElement, x: number, y: number, place?: 'start' | 'end'): ClickLocation => {
     const { from, to } = tables.sourceRange(blk)
+    const { top } = blk.getBoundingClientRect()
     const snapshot = editing ? sessionBefore : current
     const raw = snapshot.slice(from, to)
     const hit = place === undefined ? partAtPoint(blk, target, raw, x, y) : undefined
@@ -735,10 +823,16 @@ export async function mountViewer(options: {
     }
     if (hit) {
       const at = rebase(from + hit.from)
-      return { at, part: { ...hit, from: at, cursor: rebase(from + hit.from + hit.cursor) - at } }
+      return { at, top, part: { ...hit, from: at, cursor: rebase(from + hit.from + hit.cursor) - at } }
     }
-    const offset = place === 'start' ? 0 : place === 'end' ? raw.length : sourceOffsetAt(blk, raw, x, y)
-    return { at: rebase(from + offset) }
+    if (place) return { top, at: rebase(from + (place === 'start' ? 0 : raw.length)) }
+    const offset = sourceOffsetAt(blk, raw, x, y)
+    const line = offset === undefined ? undefined : document.caretRangeFromPoint?.(x, y)?.getBoundingClientRect()
+    return {
+      top,
+      at: rebase(from + (offset ?? raw.length)),
+      line: line?.height ? line.top + line.height / 2 : undefined
+    }
   }
 
   let pressed: { blk: HTMLElement | null; location?: ClickLocation; x: number; y: number } | null = null
@@ -752,6 +846,10 @@ export async function mountViewer(options: {
         return
       }
       const blk = target.closest<HTMLElement>('.blk')
+      if (!blk && (editing || tables.busy())) {
+        pressed = null // a click on empty space only leaves what is being edited
+        return
+      }
       const near = !blk && (target === scroll || target === docEl) ? blockNear(event.clientX, event.clientY) : null
       const block = blk ?? near?.blk ?? null
       pressed = {
@@ -769,13 +867,21 @@ export async function mountViewer(options: {
     if (!p || !canEdit) {
       return
     }
+    const target = event.target as HTMLElement
+    let cell = target.closest<HTMLElement>('td, th')
+    const nth = cell && p.blk ? Array.from(p.blk.querySelectorAll('td, th')).indexOf(cell) : -1
+    release()
+    if (p.blk && !p.blk.isConnected && p.location) {
+      // Closing the other block drew this one again.
+      p.blk = blockAt(p.location.at, true) ?? p.blk
+      cell = p.blk.querySelectorAll<HTMLElement>('td, th')[nth] ?? null
+    }
     if (Math.abs(event.clientX - p.x) > 4 || Math.abs(event.clientY - p.y) > 4) {
       return // a drag to select text
     }
     if (!window.getSelection()?.isCollapsed) {
       return
     }
-    const target = event.target as HTMLElement
     if (!p.blk) {
       // The empty space below the text: start a new block at the end of the file.
       if (target === scroll || target === docEl) {
@@ -783,7 +889,6 @@ export async function mountViewer(options: {
       }
       return
     }
-    const cell = target.closest<HTMLElement>('td, th')
     if (cell && p.blk.contains(cell) && tables.start(cell)) {
       changedInPlace(p.blk)
       return // a table cell is edited in place
@@ -802,6 +907,7 @@ export async function mountViewer(options: {
   const tables = mountTableEditing({
     docEl,
     canEdit: () => canEdit && !editing,
+    whenReleased,
     text: () => current,
     write: (next) => {
       current = next
@@ -847,8 +953,10 @@ export async function mountViewer(options: {
     const oldFrom = tables.sourceRange(blk).from
     const delta = editing ? editing.editor.getText().length - editing.originalLength : 0
     const expectedFrom = editing && oldFrom > editing.from ? oldFrom + delta : oldFrom
-    tables.finish()
-    endEdit() // another block being edited: finish it first, so this block's place in the file is current
+    holdStill(box, () => {
+      tables.finish()
+      endEdit() // another block being edited: finish it first, so this block's place in the file is current
+    })
     const liveBlk = blk.isConnected ? blk : blockAt(expectedFrom, true)
     const liveBox = blk.isConnected ? box : liveBlk?.querySelectorAll<HTMLButtonElement>('button.task')[boxIndex]
     if (!liveBlk || !liveBox) {
@@ -879,6 +987,107 @@ export async function mountViewer(options: {
     liveBox.setAttribute('aria-pressed', String(done))
     liveBox.setAttribute('aria-label', done ? 'Done' : 'To do')
   })
+
+  // ---- moving a block by the grip on its left (see moveBlock.ts). One move is one undo step.
+  const hasFrontMatter = (): boolean => /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/.test(current)
+  const moving = mountBlockMoving({
+    scroll,
+    docEl,
+    active: () => {
+      if (!canEdit) return null
+      const blk = editing?.el ?? docEl.querySelector('.cell-editing')?.closest<HTMLElement>('.blk') ??
+        (document.activeElement?.matches('#doc > .blk') ? document.activeElement as HTMLElement : null)
+      return blk && !blk.classList.contains('blk-empty') && !(blk.dataset.from === '0' && hasFrontMatter()) ? blk : null
+    },
+    topIsFixed: hasFrontMatter,
+    begin: (blk) => {
+      const range = editing?.el === blk
+        ? { from: editing.from, to: editing.to + editing.editor.getText().length - editing.originalLength }
+        : tables.sourceRange(blk)
+      tables.finish()
+      endEdit()
+      clearTimeout(redrawTimer) // a redraw now would take the block out of your hand
+      if (pageStale) draw(current)
+      return range
+    },
+    drop: (range, at) => {
+      const moved = moveRange(current, range.from, range.to, Math.min(at, current.length))
+      if (!moved) return null
+      try {
+        if (!standsAlone(moved.text, renderBlocks(moved.text, { mdx: options.mdx, metaOnly: true }).blocks, moved)) {
+          say('Not moved: the Markdown would read differently there')
+          return null
+        }
+      } catch {
+        return null
+      }
+      history.record(current, moved.text)
+      syncHistoryButtons()
+      current = moved.text
+      save()
+      draw(current)
+      const blk = blockAt(moved.from)
+      folds.reveal(blk) // dropped at the end of a folded section
+      blk?.focus({ preventScroll: true })
+      return blk ?? null
+    }
+  })
+
+  // ---- the format bar above selected text (see selectionBar.ts)
+  const formatTarget = (): SelectionTarget | null => {
+    const selection = getSelection()
+    if (!canEdit || !selection || selection.isCollapsed || selection.rangeCount === 0) return null
+    const range = selection.getRangeAt(0)
+    if (editing) {
+      const { editor, host } = editing
+      const selected = host.contains(range.commonAncestorContainer) ? editor.selection() : null
+      const text = editor.getText()
+      // Nothing is formatted in code, formulas, HTML and front matter.
+      if (!selected || /^\s*(?:```|~~~|\$\$|<|---[ \t]*\n)/.test(text)) return null
+      return { text, ...selected, apply: (edit) => editor.replace(edit) }
+    }
+    const cell = docEl.querySelector<HTMLElement>('.cell-editing')
+    if (cell) {
+      const at = cell.contains(range.commonAncestorContainer) ? textOffsets(cell, range) : null
+      return at && {
+        text: at.text,
+        from: at.from,
+        to: at.to,
+        apply: (edit) => {
+          selectDrawn(cell, edit.from, edit.to)
+          document.execCommand('insertText', false, edit.insert) // typed, so the browser's undo knows it
+          selectDrawn(cell, edit.selFrom, edit.selTo)
+        }
+      }
+    }
+    const drawnAt = drawnSelection(range)
+    if (!drawnAt) return null
+    const { blk, text: shown } = drawnAt
+    const from = Number(blk.dataset.from)
+    const text = current.slice(from, Number(blk.dataset.to))
+    const at = /^\s*</.test(text) ? null : sourceRange(text, shown.slice(0, drawnAt.from), shown.slice(drawnAt.from, drawnAt.to))
+    return at && {
+      text,
+      ...at,
+      apply: (edit, kind) => {
+        if (kind === 'link' && edit.selFrom === edit.selTo) {
+          // The address is still to be typed: open the block with the cursor there.
+          startEdit(blk, 'start')
+          editing?.editor.replace(edit)
+          return
+        }
+        const next = current.slice(0, from + edit.from) + edit.insert + current.slice(from + edit.to)
+        history.record(current, next)
+        syncHistoryButtons()
+        current = next
+        save()
+        draw(current)
+        const now = blockAt(from)
+        if (now) selectDrawn(now, drawnAt.from, drawnAt.to) // the same words, for another format
+      }
+    }
+  }
+  mountSelectionBar({ scroll, target: formatTarget })
 
   // ---- undo and redo for the whole page (a block's own editor keeps history only while it is open)
   const stepHistory = (kind: 'undo' | 'redo'): void => {
@@ -952,6 +1161,8 @@ export async function mountViewer(options: {
     } else if ((event.key === 'Enter' || event.key === 'F2') && canEdit) {
       event.preventDefault()
       startEdit(blk, 'start')
+    } else if (event.key === 'Escape') {
+      blk.blur() // the first Esc left the editor; this one leaves the block
     }
   })
 
@@ -967,6 +1178,7 @@ export async function mountViewer(options: {
     // The file changed somewhere else (an agent, another editor); your typing is already merged in.
     clearTimeout(redrawTimer)
     pressed = null
+    moving.cancel()
     if (editing) {
       editing.stop.abort()
       editing.editor.destroy()

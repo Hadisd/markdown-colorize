@@ -4,6 +4,27 @@
 
 type Drawn = { from: number; to: number; html: string }
 
+/** Where the longest run of rising numbers in `list` is; negative numbers do not count. */
+export function longestRising(list: number[]): number[] {
+  const ends: number[] = [] // ends[n]: where the lowest end of a run of n + 1 numbers is
+  const previous = new Array<number>(list.length).fill(-1)
+  list.forEach((value, i) => {
+    if (value < 0) return
+    let lo = 0
+    let hi = ends.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (list[ends[mid]] < value) lo = mid + 1
+      else hi = mid
+    }
+    if (lo > 0) previous[i] = ends[lo - 1]
+    ends[lo] = i
+  })
+  const run: number[] = []
+  for (let i = ends.at(-1) ?? -1; i >= 0; i = previous[i]) run.push(i)
+  return run.reverse()
+}
+
 export function createBlockPlacer(docEl: HTMLElement, blockHtml: (b: Drawn) => string) {
   // The HTML each block on the page was drawn from, while the block still shows it (images and
   // diagrams filled in count as showing it).
@@ -37,27 +58,26 @@ export function createBlockPlacer(docEl: HTMLElement, blockHtml: (b: Drawn) => s
       template.innerHTML = blocks.map((b, i) => (kept[i] ? '' : blockHtml(b))).join('')
       const made = Array.from(template.content.children)
       let next = 0
-      let cursor = docEl.firstElementChild
-      blocks.forEach((b, i) => {
-        let node = kept[i]
-        if (node) {
+      const nodes = blocks.map((b, i) => {
+        const node = kept[i] ?? made[next++]
+        if (kept[i]) {
           const el = node as HTMLElement
           el.dataset.from = String(b.from)
           el.dataset.to = String(b.to)
         } else {
-          node = made[next++]
           drawnFrom.set(node, b.html)
         }
-        if (node === cursor) {
-          cursor = cursor.nextElementSibling
-        } else {
-          docEl.insertBefore(node, cursor)
-        }
+        return node
       })
-      while (cursor) {
-        const after = cursor.nextElementSibling
-        cursor.remove()
-        cursor = after
+      // Taking a block out and putting it back costs a layout, so only those that must move do.
+      const wasAt = new Map(Array.from(docEl.children, (child, i) => [child, i]))
+      const stay = new Set(longestRising(nodes.map((n) => wasAt.get(n) ?? -1)).map((i) => nodes[i]))
+      const wanted = new Set(nodes)
+      for (const child of wasAt.keys()) if (!wanted.has(child)) child.remove()
+      let after: Element | null = null
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        if (!stay.has(nodes[i])) docEl.insertBefore(nodes[i], after)
+        after = nodes[i]
       }
       for (const child of Array.from(docEl.childNodes)) {
         if (child.nodeType !== Node.ELEMENT_NODE) child.remove() // text left between blocks by an earlier innerHTML

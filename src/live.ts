@@ -8,6 +8,7 @@ import { cursorLineDown, cursorLineUp, defaultKeymap, history, historyKeymap, in
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree, indentUnit, syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
+import { formatRange, type FormatEdit } from '../editor/format'
 import { isTree } from './tree'
 
 export type LiveOptions = {
@@ -31,6 +32,12 @@ export type LiveEditor = {
   focus(): void
   /** Puts the cursor at a character offset. */
   setCursor(pos: number): void
+  /** The middle of the cursor's line, in window coordinates. */
+  cursorLine(): number | null
+  /** The selected range, or null: nothing selected, or a line of code is being edited. */
+  selection(): { from: number; to: number } | null
+  /** Replaces from..to and selects selFrom..selTo of the new text. */
+  replace(edit: FormatEdit): void
   destroy(): void
 }
 
@@ -291,31 +298,23 @@ export const colorField = (options: DecoOptions): StateField<Colors & { pending:
 
 // ---------------------------------------------------------------- commands
 
-/** Ctrl/Cmd+B and +I: wrap the selection in the marks, or take them off when already there. */
-const toggleWrap =
-  (markText: string) =>
+/** Ctrl/Cmd+B and +I: puts the format on the selection or takes it off, as the format bar does. With
+ *  nothing selected, types the marks around the cursor, or removes them when nothing is between them. */
+const toggleFormat =
+  (kind: 'bold' | 'italic', mark: string) =>
   (view: EditorView): boolean => {
-    const len = markText.length
+    const text = view.state.doc.toString()
+    const len = mark.length
     view.dispatch(
       view.state.changeByRange((range) => {
-        const before = view.state.sliceDoc(Math.max(0, range.from - len), range.from)
-        const after = view.state.sliceDoc(range.to, range.to + len)
-        if (before === markText && after === markText) {
-          return {
-            changes: [
-              { from: range.from - len, to: range.from },
-              { from: range.to, to: range.to + len }
-            ],
-            range: EditorSelection.range(range.from - len, range.to - len)
-          }
+        const { from, to } = range
+        if (!range.empty) {
+          const edit = formatRange(text, from, to, kind)
+          return edit ? { changes: edit, range: EditorSelection.range(edit.selFrom, edit.selTo) } : { range }
         }
-        return {
-          changes: [
-            { from: range.from, insert: markText },
-            { from: range.to, insert: markText }
-          ],
-          range: EditorSelection.range(range.from + len, range.to + len)
-        }
+        return text.slice(from - len, from) === mark && text.slice(from, from + len) === mark
+          ? { changes: { from: from - len, to: from + len }, range: EditorSelection.cursor(from - len) }
+          : { changes: { from, insert: mark + mark }, range: EditorSelection.cursor(from + len) }
       })
     )
     return true
@@ -485,8 +484,8 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
       { key: 'ArrowUp', run: boundary('up') },
       ...(options.codeLang === undefined ? [
         { key: 'Tab', run: (v: EditorView) => tableTab(true)(v) || listIndent(true)(v), shift: (v: EditorView) => tableTab(false)(v) || listIndent(false)(v) },
-        { key: 'Mod-b', run: toggleWrap('**') },
-        { key: 'Mod-i', run: toggleWrap('*') }
+        { key: 'Mod-b', run: toggleFormat('bold', '**') },
+        { key: 'Mod-i', run: toggleFormat('italic', '*') }
       ] : [
         { key: 'Tab', run: codeTab, shift: indentLess }
       ]),
@@ -523,6 +522,17 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     focus: () => view.focus(),
     setCursor(pos) {
       view.dispatch({ selection: { anchor: Math.max(0, Math.min(pos, view.state.doc.length)) } })
+    },
+    cursorLine() {
+      const at = view.coordsAtPos(view.state.selection.main.head)
+      return at && (at.top + at.bottom) / 2
+    },
+    selection() {
+      const { from, to, empty } = view.state.selection.main
+      return empty || options.codeLang !== undefined ? null : { from, to }
+    },
+    replace({ from, to, insert, selFrom, selTo }) {
+      view.dispatch({ changes: { from, to, insert }, selection: EditorSelection.range(selFrom, selTo), userEvent: 'input' })
     },
     destroy: () => {
       clearTimeout(highlightTimer)

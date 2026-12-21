@@ -7,7 +7,7 @@ import { addColumn, addRow, cellText, deleteColumn, deleteRow, parseTable, seria
 
 type Session = { blk: HTMLElement; table: Table; from: number; length: number; before: string; row: number; col: number; cell: HTMLElement | null }
 
-export type TableEditing = {
+type TableEditing = {
   /** Starts editing `cell`; false when its table cannot be edited in place (the caller edits the block). */
   start(cell: HTMLElement): boolean
   /** Opens the row and column menu for `cell` at (x, y); false when it is not an editable table. */
@@ -25,6 +25,8 @@ export type TableEditing = {
 export function mountTableEditing(o: {
   docEl: HTMLElement
   canEdit: () => boolean
+  /** Runs `close` now, or once the mouse button is released: leaving a table moves the page. */
+  whenReleased: (close: () => void) => void
   text: () => string
   /** Replaces the file's text (and saves it). */
   write: (next: string) => void
@@ -272,7 +274,10 @@ export function mountTableEditing(o: {
     const to = e.relatedTarget as Node | null
     // Moving to another cell of this table, or to the menu, is not leaving it; nor is leaving the window.
     if ((to && (s.blk.contains(to) || openMenu?.contains(to))) || (to === null && !document.hasFocus())) return
-    finish()
+    const session = s
+    o.whenReleased(() => {
+      if (s === session) finish()
+    })
   })
 
   return {

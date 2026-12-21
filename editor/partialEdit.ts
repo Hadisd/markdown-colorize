@@ -29,12 +29,23 @@ const beforeCaret = (root: HTMLElement, caret: Range): Range => {
 
 const space = /\s/
 
-/** Matches visible text back to a source position, keeping the caret out of hidden link URLs. */
-export function sourceOffsetAt(root: HTMLElement, raw: string, x: number, y: number): number {
-  if (root.querySelector('.codeblock, .table-wrap, .diagram, .katex-display, .math-block, .callout')) return raw.length
+/** Matches visible text back to a source position, keeping the caret out of hidden link URLs.
+ *  Undefined when the place cannot be told. */
+export function sourceOffsetAt(root: HTMLElement, raw: string, x: number, y: number): number | undefined {
+  if (root.querySelector('.codeblock, .table-wrap, .diagram, .katex-display, .math-block')) return undefined
   const caret = caretIn(root, x, y)
-  if (!caret) return raw.length
+  if (!caret) return undefined
   const before = beforeCaret(root, caret)
+  let at = 0
+  if (root.querySelector('.callout')) {
+    // The title is drawn from the [!NOTE] line, so it does not match it: compare from the body on.
+    const title = root.querySelector(':scope > .callout > .callout-title')
+    const body = raw.indexOf('\n') + 1
+    if (!title || body === 0 || root.querySelectorAll('.callout').length > 1) return undefined
+    if (title.contains(caret.startContainer)) return body - 1
+    before.setStartAfter(title)
+    at = body
+  }
   const links = Array.from(root.querySelectorAll('a:not(.anchor), [data-img]'))
   if (links.some((link) => before.intersectsNode(link))) {
     // A prefix match might skip from a label into its URL. An exact visible suffix, with whitespace
@@ -42,22 +53,21 @@ export function sourceOffsetAt(root: HTMLElement, raw: string, x: number, y: num
     const after = document.createRange()
     after.selectNodeContents(root)
     after.setStart(caret.startContainer, caret.startOffset)
-    if (links.some((link) => after.intersectsNode(link))) return raw.length
+    if (links.some((link) => after.intersectsNode(link))) return undefined
     const suffix = after.toString()
-    let at = raw.length
+    let end = raw.length
     for (let i = suffix.length - 1; i >= 0; i--) {
       if (space.test(suffix[i])) continue
-      while (at > 0 && space.test(raw[at - 1])) at--
-      if (at === 0 || raw[at - 1] !== suffix[i]) return raw.length
-      at--
+      while (end > 0 && space.test(raw[end - 1])) end--
+      if (end === 0 || raw[end - 1] !== suffix[i]) return undefined
+      end--
     }
-    return at
+    return end
   }
-  let at = 0
   for (const ch of before.toString()) {
     if (space.test(ch)) continue
     const next = raw.indexOf(ch, at)
-    if (next < 0 || next - at > 120) return raw.length
+    if (next < 0 || next - at > 120) return undefined
     at = next + ch.length
   }
   return at
@@ -198,7 +208,7 @@ function listHit(block: HTMLElement, target: HTMLElement, raw: string, x: number
   const range = ranges[Array.from(containing.children).indexOf(item)]
   if (!range) return
   const { from, to } = range
-  return { kind: 'list', from, item, length: to - from, cursor: sourceOffsetAt(item, raw.slice(from, to), x, y) }
+  return { kind: 'list', from, item, length: to - from, cursor: sourceOffsetAt(item, raw.slice(from, to), x, y) ?? to - from }
 }
 
 const editItem = (item: HTMLElement, from: number, to: number, cursor: number): EditPart => ({

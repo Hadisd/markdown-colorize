@@ -12,6 +12,9 @@ export type LiveEditor = {
   getText(): string
   focus(): void
   setCursor(pos: number): void
+  cursorLine(): number | null
+  selection(): { from: number; to: number } | null
+  replace(edit: import('../format').FormatEdit): void
   destroy(): void
 }
 export function createLive(parent: HTMLElement, options: LiveOptions): LiveEditor

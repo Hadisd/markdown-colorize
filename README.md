@@ -15,7 +15,9 @@ A colorful, editable view for Markdown and MDX files. It adds a **Colorized** vi
 - **Images** from files next to the document (`./img/a.png`, `/docs/a.png` from the workspace root) and from the web, plus `<img>` tags with their `width`.
 - **Badges** from shields.io and similar: fixed badges are drawn as colored pills, live ones (build status, version) load the real badge.
 - **MDX:** `import`, `export` and JSX show as code; the Markdown around them stays Markdown.
-- **Click to edit:** click a code line or list item to edit just that part while the rest stays visible. Click a paragraph or heading to edit its Markdown. Focus a block and press Enter to edit the whole block. Click away or press Esc to see it formatted again. `Ctrl/Cmd+B` and `Ctrl/Cmd+I` toggle bold and italic in Markdown, and `Ctrl/Cmd+click` opens a link.
+- **Click to edit:** click a code line or list item to edit just that part while the rest stays visible. Click a paragraph or heading to edit its Markdown. Focus a block and press Enter to edit the whole block. Click away, on empty space or on another block, or press Esc to see it formatted again; a second Esc leaves the block. `Ctrl/Cmd+B` and `Ctrl/Cmd+I` toggle bold and italic in Markdown, and `Ctrl/Cmd+click` opens a link.
+- **Format bar:** select text, on the page or while editing, and a bar above it makes it bold, italic, struck through, highlighted, code or a link; a format that is on is lit, and clicking it takes it off. `Ctrl/Cmd+B` and `Ctrl/Cmd+I` work on the selection too.
+- **Drag to move:** the block you clicked has a grip on its left. Drag it to move the block; a line shows where it will land, and the page scrolls near its edges. A folded heading takes its whole section along, Esc cancels, and a move is one undo step. A move that would change how the Markdown around it reads is refused.
 - **Undo and redo** for the whole page (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` or the toolbar buttons): each editing session is one step. The steps are cleared if another tool changes the file.
 - **Keyboard:** Tab reaches the page, the arrow keys move between blocks, Enter edits the focused block, Esc leaves it, and the arrow keys carry on into the next block while editing. Tab indents a list item, and in a table it moves to the next cell (a new row after the last). Pasting a web address over selected text makes it a link.
 - **Find:** `Ctrl/Cmd+F` or the Find button searches the file, highlights every match, and steps through them with Enter and Shift+Enter.
@@ -48,7 +50,7 @@ An MDX file in the light theme, with the outline open:
 2. Open a `.md`, `.markdown` or `.mdx` file.
 3. Choose **Colorized** beside **Source**. `.mdx` files open in it by default.
 
-Changes save as you type, and the view follows edits made elsewhere. Toolbar choices, fonts and text size are saved in the plugin's settings. Orca doesn't share its fonts with plugins, so type your font names there.
+Changes save as you type, and the view follows edits made elsewhere. Toolbar choices, fonts and text size are saved in the plugin's settings. Code uses the font of Orca's editor until you name another one there.
 
 ## Limits
 

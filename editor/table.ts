@@ -2,7 +2,7 @@
 // Written back, the table keeps its style: the outer pipes and indent it had, padded columns when
 // its columns were lined up, and every row nobody changed exactly as it was.
 
-export type Align = '' | 'left' | 'center' | 'right'
+type Align = '' | 'left' | 'center' | 'right'
 type Row = { cells: string[]; line: string | null } // `line`: the row as written, until it changes
 
 export type Table = {

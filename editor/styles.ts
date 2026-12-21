@@ -51,7 +51,7 @@ body { font-family: var(--md-text-font, ui-sans-serif, system-ui, -apple-system,
 #bar button:hover, #find button:hover { background: var(--code-bg); }
 #bar button.icon { padding: 4px 8px; display: inline-flex; align-items: center; }
 #main { display: flex; flex: 1; min-height: 0; }
-#scroll { flex: 1; overflow: auto; }
+#scroll { flex: 1; overflow: auto; position: relative; }
 #doc { max-width: var(--md-width, none); margin: 0 auto; padding: 22px 40px 80px; box-sizing: border-box; }
 #outline { width: 230px; flex: none; overflow: auto; padding: 16px 12px 40px 6px; border-left: 1px solid var(--line);
   font-size: 12.5px; line-height: 1.45; }
@@ -306,6 +306,36 @@ a:has(.badge) { text-decoration: none; }
 #doc.editable .blk:not(.editing):hover { background: color-mix(in srgb, var(--fg) 3.5%, transparent); cursor: text; }
 .blk.editing { outline: 1px solid color-mix(in srgb, var(--lav) 55%, transparent); background: color-mix(in srgb, var(--lav) 5%, transparent);
   padding: 4px 10px; margin: 8px -10px; border-radius: 8px; }
+/* The frame of a block being edited fades in. */
+@keyframes edit-in { from { outline-color: transparent; background-color: transparent; } }
+.blk.editing, .code-line-editor, .list-item-editor { animation: edit-in .16s ease-out; }
+/* ---- The format bar above selected text (selectionBar.ts) ---- */
+#format-bar { position: absolute; z-index: 15; display: flex; gap: 2px; padding: 4px; background: var(--code-bg);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .35); animation: bar-in .14s ease-out;
+  font: 15px/1 var(--md-text-font, ui-sans-serif, system-ui, sans-serif); user-select: none; }
+#format-bar[hidden] { display: none; }
+#format-bar button { width: 30px; height: 28px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg);
+  font: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+#format-bar button:hover { background: color-mix(in srgb, var(--lav) 22%, transparent); }
+#format-bar button[aria-pressed="true"] { color: var(--lav); background: color-mix(in srgb, var(--lav) 14%, transparent); }
+#format-bar b { font-weight: 750; } #format-bar i { font-family: Georgia, serif; font-size: 16px; }
+@keyframes bar-in { from { opacity: 0; translate: 0 4px; } }
+/* ---- Moving a block (moveBlock.ts): the grip left of the clicked block, outside a heading's chevron, and where it will land ---- */
+#grip { position: absolute; z-index: 6; width: 18px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none;
+  color: var(--dim); cursor: grab; touch-action: none; display: flex; align-items: center; justify-content: center;
+  animation: grip-in .16s ease-out; }
+#grip[hidden] { display: none; }
+#grip:hover { color: var(--fg); background: var(--code-bg); }
+@keyframes grip-in { from { opacity: 0; } }
+#drop-line { position: absolute; top: 0; height: 2px; border-radius: 2px; background: var(--lav); opacity: 0; pointer-events: none;
+  z-index: 4; will-change: translate; transition: translate .14s ease-out, opacity .1s; }
+#drop-line.on { opacity: 1; }
+.blk.moving, #grip.held { will-change: translate; } /* their own layers: the page is not painted again */
+.blk.moving { position: relative; z-index: 5; background: var(--code-bg); pointer-events: none;
+  box-shadow: 0 0 0 8px var(--code-bg), 0 0 0 9px var(--line), 0 10px 28px rgb(0 0 0 / .35); }
+#grip.held { cursor: grabbing; }
+@media (max-width: 760px) { #grip { width: 14px; } }
+@media (prefers-reduced-motion: reduce) { .blk.editing, .code-line-editor, .list-item-editor, #grip, #format-bar { animation: none; } #drop-line { transition: none; } }
 .blk.editing-part { outline: none; background: none; padding: 0; margin: 0; }
 .code-line-editor { display: inline-block; width: 100%; vertical-align: top; white-space: normal;
   line-height: 1.6; font-style: normal; font-weight: 400; }
@@ -338,7 +368,9 @@ a:has(.badge) { text-decoration: none; }
   background: color-mix(in srgb, var(--mint) 12%, transparent); border-radius: 5px; padding: .12em .1em; }
 .cm-link { color: var(--blue); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--blue) 45%, transparent); text-underline-offset: 3px; }
 .cm-quote { border-left: 3px solid var(--lav); background: color-mix(in srgb, var(--lav) 7%, transparent); color: var(--dim); padding-left: 1em !important; }
-.cm-codeblock { background: var(--code-bg); font-family: var(--md-code-font, ui-monospace, monospace); font-size: calc(var(--md-size, 15px) * .87);
+/* See-through, as the selection is drawn behind the lines: a solid background would hide it. */
+.cm-codeblock, .cm-front { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.cm-codeblock { font-family: var(--md-code-font, ui-monospace, monospace); font-size: calc(var(--md-size, 15px) * .87);
   line-height: 1.6; padding: 0 14px !important; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 .cm-codeblock.cm-tree { line-height: 1.2; }
 .cm-codetop { border-top: 1px solid var(--line); border-radius: 8px 8px 0 0; }
@@ -350,6 +382,6 @@ a:has(.badge) { text-decoration: none; }
 .cm-table-line, .cm-html { font-family: var(--md-code-font, ui-monospace, monospace); font-size: .9em; }
 .cm-html { color: var(--dim); }
 .cm-front { font-family: var(--md-code-font, ui-monospace, monospace); font-size: .9em; color: var(--dim);
-  background: var(--code-bg); border-left: 3px solid var(--yellow); padding-left: 12px !important; }
+  border-left: 3px solid var(--yellow); padding-left: 12px !important; }
 .empty { color: var(--dim); text-align: center; margin-top: 18vh; }
 `
