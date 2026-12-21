@@ -38,6 +38,8 @@ export function mountTableEditing(o: {
   rendered: () => void
   /** Edit the whole block as Markdown. */
   editMarkdown: (blk: HTMLElement) => void
+  /** Undo the last step of the page. */
+  undoPage: () => void
 }): TableEditing {
   let s: Session | null = null
   let redrawing = false
@@ -251,6 +253,18 @@ export function mountTableEditing(o: {
   o.docEl.addEventListener('keydown', (e) => {
     const cell = e.target as HTMLElement
     if (!s || cell !== s.cell || e.isComposing) return
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+      // The browser undoes typing in this cell. When it had nothing to undo, the page does: the
+      // cells edited before this one, or the step before the table.
+      let undone = false
+      cell.addEventListener('input', () => { undone = true }, { once: true })
+      setTimeout(() => {
+        if (undone || s?.cell !== cell) return
+        finish()
+        o.undoPage()
+      })
+      return
+    }
     if (e.key === 'Tab') {
       e.preventDefault()
       move(s.row, s.col + (e.shiftKey ? -1 : 1))

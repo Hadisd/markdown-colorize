@@ -2,9 +2,9 @@
 // visible, but headings, emphasis, links, lists, quotes and fenced code are colored in the page's
 // palette. Bundled by tools/build.mjs into editor/vendor/live.js. Code highlighting comes from the
 // page (see LiveOptions), so this bundle does not repeat highlight.js.
-import { EditorSelection, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
+import { EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, drawSelection, keymap, type DecorationSet } from '@codemirror/view'
-import { cursorLineDown, cursorLineUp, defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
+import { cursorLineDown, cursorLineUp, defaultKeymap, history, historyKeymap, indentLess, indentMore, redoDepth, undoDepth } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree, indentUnit, syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
@@ -23,6 +23,8 @@ export type LiveOptions = {
   onOpenLink: (url: string) => void
   /** Escape or Ctrl/Cmd+Enter pressed in the editor. */
   onExit?: () => void
+  /** Undo or redo pressed with nothing typed here to take back. */
+  onHistory?: (kind: 'undo' | 'redo') => void
   /** The cursor tried to move past the first line (up) or the last line (down), from `column`. */
   onBoundary?: (direction: 'up' | 'down', column: number) => void
 }
@@ -471,12 +473,27 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     options.onExit?.()
     return options.onExit !== undefined
   }
+  /** Undo and redo go on to the page's history when this block has none of its own left. */
+  const pageHistory = (event: KeyboardEvent, view: EditorView): boolean => {
+    const key = event.key.toLowerCase()
+    if (!options.onHistory || !(event.ctrlKey || event.metaKey) || event.altKey || (key !== 'z' && key !== 'y')) {
+      return false
+    }
+    const kind = key === 'y' || event.shiftKey ? 'redo' : 'undo'
+    if (undoDepth(view.state) > 0 || (kind === 'redo' && redoDepth(view.state) > 0)) {
+      return false
+    }
+    event.preventDefault()
+    options.onHistory(kind)
+    return true
+  }
   const extensions: Extension[] = [
     history(),
     drawSelection(),
     EditorView.lineWrapping,
     options.codeLang === undefined ? markdown({ base: markdownLanguage }) : indentUnit.of(codeIndent),
     colorField(options),
+    Prec.highest(EditorView.domEventHandlers({ keydown: pageHistory })), // before every keymap
     keymap.of([
       { key: 'Escape', run: leave },
       { key: 'Mod-Enter', run: leave },

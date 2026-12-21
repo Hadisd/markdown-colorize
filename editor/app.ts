@@ -700,6 +700,12 @@ export async function mountViewer(options: {
         }
       },
       onExit: () => endEdit(true),
+      onHistory: (kind) => {
+        // Nothing was typed in this block: undo what was done on the page before it was opened.
+        if (kind === 'undo' ? !history.canUndo : !history.canRedo) return
+        endEdit()
+        stepHistory(kind)
+      },
       onBoundary: !part
         ? (direction) => {
             // Arrow past the first or last line: carry on into the neighboring block.
@@ -937,7 +943,8 @@ export async function mountViewer(options: {
       showImages(docEl, images)
       find.refresh()
     },
-    editMarkdown: (blk) => startEdit(blk, 'start')
+    editMarkdown: (blk) => startEdit(blk, 'start'),
+    undoPage: () => stepHistory('undo')
   })
 
   // ---- task boxes: a click ticks or clears the box in the file, without opening the block's editor

@@ -6,6 +6,7 @@ export type LiveOptions = {
   onChange: (text: string) => void
   onOpenLink: (url: string) => void
   onExit?: () => void
+  onHistory?: (kind: 'undo' | 'redo') => void
   onBoundary?: (direction: 'up' | 'down', column: number) => void
 }
 export type LiveEditor = {
