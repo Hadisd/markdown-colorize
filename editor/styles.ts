@@ -53,7 +53,7 @@ body { font-family: var(--md-text-font, ui-sans-serif, system-ui, -apple-system,
 #main { display: flex; flex: 1; min-height: 0; }
 #scroll { flex: 1; overflow: auto; position: relative; }
 #doc { max-width: var(--md-width, none); margin: 0 auto; padding: 22px 40px 80px; box-sizing: border-box; }
-#outline { width: 230px; flex: none; overflow: auto; padding: 16px 12px 40px 6px; border-left: 1px solid var(--line);
+#outline { contain: layout paint style; width: 230px; flex: none; overflow: auto; padding: 16px 12px 40px 6px; border-left: 1px solid var(--line);
   font-size: 12.5px; line-height: 1.45; }
 
 /* Keep scrollbars quiet until they are needed, without losing their grab target. */

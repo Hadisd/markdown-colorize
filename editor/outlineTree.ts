@@ -96,8 +96,17 @@ export function mountOutlineTree(
 
   return {
     show(next) {
+      // An edit changes a heading or two: only the rows between the first and last change are made
+      // again. A long outline is slow to build and lay out.
+      const same = (a: OutlineHeading | undefined, b: OutlineHeading | undefined): boolean =>
+        !!a && !!b && a.depth === b.depth && a.id === b.id && a.text === b.text
+      const old = toc
+      let start = 0
+      while (start < next.length && same(old[start], next[start])) start++
+      let end = 0
+      while (end < Math.min(old.length, next.length) - start && same(old[old.length - 1 - end], next[next.length - 1 - end])) end++
       toc = next
-      rows = toc.map((h) => {
+      const made = toc.slice(start, toc.length - end).map((h) => {
         const row = document.createElement('div')
         row.className = `orow d${h.depth}`
         const button = document.createElement('button')
@@ -116,6 +125,15 @@ export function mountOutlineTree(
         row.append(button, a)
         return row
       })
+      if (old.length && toc.length) {
+        const after = rows[old.length - end] ?? null
+        for (const row of rows.slice(start, old.length - end)) row.remove()
+        for (const row of made) nav.insertBefore(row, after)
+        rows.splice(start, old.length - end - start, ...made)
+        layout()
+        return
+      }
+      rows = made
       const head = document.createElement('div')
       head.className = 'outline-head'
       head.textContent = 'Sections'

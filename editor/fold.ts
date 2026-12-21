@@ -127,7 +127,8 @@ export function mountFolding(options: {
   }
 
   // Blocks come and go on every redraw and edit: fold them again as they arrive.
-  new MutationObserver(apply).observe(docEl, { childList: true })
+  const changes = new MutationObserver(apply)
+  changes.observe(docEl, { childList: true })
   docEl.addEventListener('click', (event) => {
     const button = (event.target as HTMLElement).closest('button.fold')
     if (!button) return
@@ -180,7 +181,10 @@ export function mountFolding(options: {
         save()
       }
     },
-    refresh: apply,
+    refresh() {
+      changes.takeRecords() // seen here: not a second time for the same redraw
+      apply()
+    },
     isFolded: (blk) => blk instanceof HTMLElement && blk.classList.contains('folded'),
     fold: (blk) => set(blk, true),
     setAll(fold) {

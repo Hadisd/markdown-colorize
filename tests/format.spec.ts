@@ -44,6 +44,8 @@ test('a part of a bold run takes the whole run off, and a wider selection swallo
 test('formats never cross each other', () => {
   assert.equal(run('*one «two* three»', 'bold'), '**«*one two* three»**')
   assert.equal(run('a `b «c»` d', 'bold'), 'a **«`b c`»** d')
+  // Taking in one format can reach into another: that one is taken in too.
+  assert.equal(run('~~a *b~~ «c* d»', 'bold'), '**«~~a *b~~ c* d»**')
 })
 
 test('links: wraps the text and leaves the cursor in the address, or unwraps', () => {
@@ -85,6 +87,7 @@ test('finds text of the page in its Markdown', () => {
   assert.deepEqual(sourceRange('> [!NOTE] Not\n> Not here', '', 'Not'), { from: 16, to: 19 })
   assert.equal(find('$x+y$ and y', ' and ', 'y'), 'y')
   assert.equal(find('one two', 'zzz', 'two'), null)
+  assert.equal(find('abc', '', 'ac'), null) // close, but not the same text
 })
 
 test('what it writes is what the page draws', () => {

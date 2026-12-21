@@ -349,7 +349,8 @@ export async function mountViewer(options: {
   const changedInPlace = drawn.changedInPlace
   const placeBlocks = drawn.place
 
-  const draw = (text: string): void => {
+  /** Shows the whole page; `page` is `text` already rendered, if it is. */
+  const draw = (text: string, page?: ReturnType<typeof renderBlocks>): void => {
     pageStale = false
     const keep = scroll.scrollTop
     if (text.trim() === '') {
@@ -363,7 +364,7 @@ export async function mountViewer(options: {
     }
     let rendered: ReturnType<typeof renderBlocks>
     try {
-      rendered = renderBlocks(text, { mdx: options.mdx })
+      rendered = page ?? renderBlocks(text, { mdx: options.mdx })
     } catch {
       // Extremely nested input can overflow the parser; show a note instead of a blank page.
       docEl.replaceChildren(el('p', { class: 'empty' }, 'This file is too complex to draw here. Open the Source view.'))
@@ -1032,19 +1033,21 @@ export async function mountViewer(options: {
     drop: (range, at) => {
       const moved = moveRange(current, range.from, range.to, Math.min(at, current.length))
       if (!moved) return null
+      let page: ReturnType<typeof renderBlocks>
       try {
-        if (!standsAlone(moved.text, renderBlocks(moved.text, { mdx: options.mdx, metaOnly: true }).blocks, moved)) {
-          say('Not moved: the Markdown would read differently there')
-          return null
-        }
+        page = renderBlocks(moved.text, { mdx: options.mdx })
       } catch {
+        return null
+      }
+      if (!standsAlone(moved.text, page.blocks, moved)) {
+        say('Not moved: the Markdown would read differently there')
         return null
       }
       history.record(current, moved.text)
       syncHistoryButtons()
       current = moved.text
       save()
-      draw(current)
+      draw(current, page)
       const blk = blockAt(moved.from)
       folds.reveal(blk) // dropped at the end of a folded section
       blk?.focus({ preventScroll: true })
