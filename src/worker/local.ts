@@ -1,7 +1,8 @@
-// Image files on this machine. A source is a path relative to the document, a path from the
-// workspace root ("/docs/a.png", as documentation sites write it), an absolute path or a file: URL.
-// Only image file types are read, only inside a local workspace, and never named through a .git
-// folder; a symbolic link must lead to an image inside a workspace too (git-annex's lead into .git).
+// Files on this machine that a document names: its images, and the files its links lead to. A source
+// is a path relative to the document, a path from the workspace root ("/docs/a.png", as documentation
+// sites write it), an absolute path or a file: URL. Only files inside a local workspace count, never
+// named through a .git folder; a symbolic link must lead inside a workspace too (git-annex's lead
+// into .git). Only image file types are read; a linked file is only opened, in Orca's editor.
 import { open, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,8 +30,8 @@ export const imageMime = (file: string): string | null => TYPES[path.extname(fil
 
 export const isRemote = (src: string): boolean => /^https?:\/\//i.test(src.trim().replace(/^</, ''))
 
-/** The file path in an image source, or null for a URL of another kind. */
-function parseImagePath(src: string): string | null {
+/** The file path in an image source or a link, or null for a URL of another kind. */
+function parsePath(src: string): string | null {
   const s = src.trim().replace(/^<|>$/g, '')
   if (/^file:/i.test(s)) {
     try {
@@ -55,8 +56,8 @@ function parseImagePath(src: string): string | null {
 
 const toPosix = (p: string): string => p.split(path.sep).join('/')
 
-async function candidates(src: string, files: string[], root: string | null, listFiles: ListFiles): Promise<string[]> {
-  const p = parseImagePath(src)
+async function candidates(src: string, files: string[], root: string | null, listFiles: ListFiles, endings: string[]): Promise<string[]> {
+  const p = parsePath(src)
   if (!p) {
     return []
   }
@@ -72,24 +73,35 @@ async function candidates(src: string, files: string[], root: string | null, lis
   if (!root || !wanted) {
     return []
   }
-  return (await listFiles(root)).filter((f) => toPosix(f).endsWith(`/${wanted}`)).sort((a, b) => a.length - b.length)
+  return (await listFiles(root)).filter((f) => endings.some((e) => toPosix(f).endsWith(`/${wanted.replace(/\/$/, '')}${e}`))).sort((a, b) => a.length - b.length)
 }
 
-/**
- * The image `src` names, or null. `files` are the files the open document may be, `root` its
- * workspace, `roots` every local workspace (nothing outside them is read).
- */
-export async function findLocalImage(options: {
+type Search = {
   src: string
+  /** The files the open document may be. */
   files: string[]
+  /** Its workspace. */
   root: string | null
+  /** Every local workspace: nothing outside them is found. */
   roots: string[]
   listFiles: ListFiles
-}): Promise<{ path: string; size: number; mtimeMs: number } | null> {
-  const { src, files, root, roots, listFiles } = options
-  const allowed = (file: string, within: string[]): boolean => imageMime(file) !== null && within.some((r) => isInside(file, r))
+}
+type LocalFile = { path: string; named: string; size: number; mtimeMs: number }
+
+export const findLocalImage = (search: Search): Promise<LocalFile | null> => findLocal(search, (file) => imageMime(file) !== null, [''])
+
+/** A link may leave out what a docs site fills in: "./setup" is setup.md, "./docs/" its README or index. */
+const LINK_ENDINGS = ['', '.md', '.mdx', '.markdown', '/README.md', '/readme.md', '/index.md', '/index.mdx']
+export const findLinkedFile = (search: Search): Promise<LocalFile | null> => findLocal(search, () => true, LINK_ENDINGS)
+
+/** The file `src` names, or null: where it really is (`path`), and the path that led there (`named`). */
+async function findLocal(
+  { src, files, root, roots, listFiles }: Search, accepts: (file: string) => boolean, endings: string[]
+): Promise<LocalFile | null> {
+  const allowed = (file: string, within: string[]): boolean => accepts(file) && within.some((r) => isInside(file, r))
   let realRoots: string[] | null = null
-  for (const candidate of await candidates(src, files, root, listFiles)) {
+  const named = await candidates(src, files, root, listFiles, endings)
+  for (const candidate of named.flatMap((file) => endings.map((e) => (e ? file.replace(/[\\/]$/, '') + e : file)))) {
     if (!allowed(candidate, roots) || candidate.split(/[\\/]/).some((part) => part.toLowerCase() === '.git')) {
       continue
     }
@@ -102,7 +114,7 @@ export async function findLocalImage(options: {
     const real = await realpath(candidate).catch(() => null)
     realRoots ??= await Promise.all(roots.map((r) => realpath(r).catch(() => r)))
     if (real !== null && allowed(real, realRoots)) {
-      return { path: real, size: info.size, mtimeMs: info.mtimeMs }
+      return { path: real, named: candidate, size: info.size, mtimeMs: info.mtimeMs }
     }
   }
   return null

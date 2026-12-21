@@ -75,7 +75,7 @@ var TYPES = {
 };
 var imageMime = (file) => TYPES[path2.extname(file).toLowerCase()] ?? null;
 var isRemote = (src) => /^https?:\/\//i.test(src.trim().replace(/^</, ""));
-function parseImagePath(src) {
+function parsePath(src) {
   const s = src.trim().replace(/^<|>$/g, "");
   if (/^file:/i.test(s)) {
     try {
@@ -98,8 +98,8 @@ function parseImagePath(src) {
   }
 }
 var toPosix = (p) => p.split(path2.sep).join("/");
-async function candidates(src, files, root, listFiles) {
-  const p = parseImagePath(src);
+async function candidates(src, files, root, listFiles, endings) {
+  const p = parsePath(src);
   if (!p) {
     return [];
   }
@@ -113,13 +113,16 @@ async function candidates(src, files, root, listFiles) {
   if (!root || !wanted) {
     return [];
   }
-  return (await listFiles(root)).filter((f) => toPosix(f).endsWith(`/${wanted}`)).sort((a, b) => a.length - b.length);
+  return (await listFiles(root)).filter((f) => endings.some((e) => toPosix(f).endsWith(`/${wanted.replace(/\/$/, "")}${e}`))).sort((a, b) => a.length - b.length);
 }
-async function findLocalImage(options) {
-  const { src, files, root, roots, listFiles } = options;
-  const allowed = (file, within) => imageMime(file) !== null && within.some((r) => isInside(file, r));
+var findLocalImage = (search) => findLocal(search, (file) => imageMime(file) !== null, [""]);
+var LINK_ENDINGS = ["", ".md", ".mdx", ".markdown", "/README.md", "/readme.md", "/index.md", "/index.mdx"];
+var findLinkedFile = (search) => findLocal(search, () => true, LINK_ENDINGS);
+async function findLocal({ src, files, root, roots, listFiles }, accepts, endings) {
+  const allowed = (file, within) => accepts(file) && within.some((r) => isInside(file, r));
   let realRoots = null;
-  for (const candidate of await candidates(src, files, root, listFiles)) {
+  const named = await candidates(src, files, root, listFiles, endings);
+  for (const candidate of named.flatMap((file) => endings.map((e) => e ? file.replace(/[\\/]$/, "") + e : file))) {
     if (!allowed(candidate, roots) || candidate.split(/[\\/]/).some((part) => part.toLowerCase() === ".git")) {
       continue;
     }
@@ -130,7 +133,7 @@ async function findLocalImage(options) {
     const real = await realpath(candidate).catch(() => null);
     realRoots ??= await Promise.all(roots.map((r) => realpath(r).catch(() => r)));
     if (real !== null && allowed(real, realRoots)) {
-      return { path: real, size: info.size, mtimeMs: info.mtimeMs };
+      return { path: real, named: candidate, size: info.size, mtimeMs: info.mtimeMs };
     }
   }
   return null;
@@ -454,6 +457,45 @@ function createImageService(deps) {
     });
     return found ?? { files: [], root: focused };
   }
+  const placeOf = (args, list) => {
+    const roots = rootsOf(list);
+    return {
+      roots,
+      root: typeof args.root === "string" && roots.includes(args.root) ? args.root : null,
+      files: (Array.isArray(args.files) ? args.files : []).filter(
+        (f) => typeof f === "string" && isMarkdownPath(f) && roots.some((r) => isInside(f, r))
+      )
+    };
+  };
+  async function open2(input) {
+    const args = record(input);
+    const href = typeof args.href === "string" ? args.href.trim() : "";
+    if (!href || href.length > 4096) {
+      return { status: "missing" };
+    }
+    const list = await localWorkspaces();
+    const place = placeOf(args, list);
+    const file = (await findLinkedFile({ src: href, ...place, listFiles }))?.named;
+    if (!file) {
+      return { status: "missing" };
+    }
+    if (place.files.length === 1 && place.files[0] === file) {
+      return { status: "same" };
+    }
+    const within = list.filter((w) => w.id && isInside(file, path3.resolve(w.path))).sort((a, b) => Number(path3.resolve(b.path) === place.root) - Number(path3.resolve(a.path) === place.root) || b.path.length - a.path.length)[0];
+    if (!within) {
+      return { status: "missing" };
+    }
+    try {
+      await host.call("editor.open", {
+        workspaceId: within.id,
+        path: path3.relative(path3.resolve(within.path), file).split(path3.sep).join("/")
+      });
+      return { status: "opened" };
+    } catch {
+      return { status: "failed" };
+    }
+  }
   async function image(input) {
     const args = record(input);
     const src = typeof args.src === "string" ? args.src.trim() : "";
@@ -474,19 +516,14 @@ function createImageService(deps) {
       }
       return answer({ etag: img.etag, mime: img.mime, size: img.bytes.length, offset, known, read: async () => img.bytes.subarray(offset, offset + CHUNK_BYTES) });
     }
-    const roots = rootsOf(await localWorkspaces());
-    const root = typeof args.root === "string" && roots.includes(args.root) ? args.root : null;
-    const files = (Array.isArray(args.files) ? args.files : []).filter(
-      (f) => typeof f === "string" && isMarkdownPath(f) && roots.some((r) => isInside(f, r))
-    );
-    const found = await findLocalImage({ src, files, root, roots, listFiles });
+    const found = await findLocalImage({ src, ...placeOf(args, await localWorkspaces()), listFiles });
     const mime = found && imageMime(found.path);
     if (!found || !mime || found.size > MAX_IMAGE_BYTES) {
       return MISSING;
     }
     return answer({ etag: `${found.mtimeMs}-${found.size}`, mime, size: found.size, offset, known, read: () => readChunk(found.path, offset) });
   }
-  return { locate, image };
+  return { locate, image, open: open2 };
 }
 async function answer(a) {
   if (a.offset === 0 && a.known === a.etag) {
@@ -513,6 +550,7 @@ function activate(orca) {
   const service = createImageService({ host: orca.host, remoteAllowed: () => remoteOn });
   orca.panels.handle("colorize.locate", (input) => service.locate(input));
   orca.panels.handle("colorize.image", (input) => service.image(input));
+  orca.panels.handle("colorize.open", (input) => service.open(input));
 }
 export {
   createImageService,

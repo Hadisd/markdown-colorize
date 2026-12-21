@@ -410,6 +410,47 @@ export async function mountViewer(options: {
   // After the mouseup and click handlers, which run in the same task.
   for (const name of ['pointerup', 'pointercancel']) window.addEventListener(name, () => setTimeout(release), true)
 
+  /** Scrolls to the heading or note `id` names. */
+  const goTo = (id: string): void => {
+    try {
+      id = decodeURIComponent(id)
+    } catch {
+      // a bare % (#100%): the id as written
+    }
+    release() // the block being edited closes first: that can move the heading
+    // As on GitHub, #Install also finds #install.
+    const target = document.getElementById(ANCHOR_PREFIX + id) ?? document.getElementById(ANCHOR_PREFIX + id.toLowerCase())
+    if (!target) return
+    folds.reveal(target)
+    // Jump there to learn how far it can scroll, then go back and glide.
+    const from = scroll.scrollTop
+    target.scrollIntoView({ block: 'start' })
+    const top = scroll.scrollTop
+    scroll.scrollTop = from
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    scroll.scrollTo({ top, behavior: still ? 'auto' : 'smooth' })
+    picked = { id: target.id.slice(ANCHOR_PREFIX.length), top, onTheWay: top !== from }
+    spy()
+  }
+  /** Opens a link: a place on this page, a web or mail address, or another file, in an Orca tab. */
+  const follow = (url: string): void => {
+    if (url.startsWith('#')) {
+      goTo(url.slice(1))
+    } else if (/^(https?:|mailto:)/i.test(url)) {
+      void orca.shell?.openExternal(url) // needs the click that got us here
+    } else if (url && !/^[a-z][a-z0-9+.-]+:/i.test(url)) {
+      const name = url.split(/[?#]/)[0]
+      void located
+        .then((where) => orca.plugin.request('colorize.open', { href: url, ...where }))
+        .then((answer) => {
+          const status = (answer as { status?: unknown } | null)?.status
+          if (status === 'same') goTo(url.split('#')[1] ?? '')
+          else if (status === 'missing') say(`Not found: ${name}`)
+          else if (status !== 'opened') say(`Orca could not open ${name}`)
+        })
+        .catch(() => say(`Orca could not open ${name}`))
+    }
+  }
   document.addEventListener('click', (event) => {
     const target = event.target as HTMLElement
     const copy = target.closest<HTMLButtonElement>('.copy')
@@ -432,32 +473,7 @@ export async function mountViewer(options: {
       return
     }
     event.preventDefault()
-    const url = link.getAttribute('data-href') ?? ''
-    if (url.startsWith('#')) {
-      let id = url.slice(1)
-      try {
-        id = decodeURIComponent(id)
-      } catch {
-        // a bare % (#100%): the id as written
-      }
-      release() // the block being edited closes first: that can move the heading
-      // As on GitHub, #Install also finds #install.
-      const target = document.getElementById(ANCHOR_PREFIX + id) ?? document.getElementById(ANCHOR_PREFIX + id.toLowerCase())
-      folds.reveal(target)
-      if (target) {
-        // Jump there to learn how far it can scroll, then go back and glide.
-        const from = scroll.scrollTop
-        target.scrollIntoView({ block: 'start' })
-        const top = scroll.scrollTop
-        scroll.scrollTop = from
-        const still = matchMedia('(prefers-reduced-motion: reduce)').matches
-        scroll.scrollTo({ top, behavior: still ? 'auto' : 'smooth' })
-        picked = { id: target.id.slice(ANCHOR_PREFIX.length), top, onTheWay: top !== from }
-        spy()
-      }
-    } else if (/^(https?:|mailto:)/i.test(url)) {
-      void orca.shell?.openExternal(url)
-    }
+    follow(link.getAttribute('data-href') ?? '')
   })
 
   const doc = await start()
@@ -694,11 +710,7 @@ export async function mountViewer(options: {
         save()
         showInfo(words(text))
       },
-      onOpenLink: (url) => {
-        if (/^(https?:|mailto:)/i.test(url)) {
-          void orca.shell?.openExternal(url) // needs the click that got us here
-        }
-      },
+      onOpenLink: follow,
       onExit: () => endEdit(true),
       onHistory: (kind) => {
         // Nothing was typed in this block: undo what was done on the page before it was opened.

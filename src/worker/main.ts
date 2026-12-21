@@ -1,17 +1,19 @@
 // The plugin's worker, which Orca runs in Node.js. The editor frame has no file system and no
-// network, so it asks the worker for images:
+// network, so it asks the worker for images, and to open the files links lead to:
 //
 //   colorize.locate { hash, length, bytes, lines }
 //     -> { files, root }: the files the open document may be (see locate.ts) and its workspace.
 //   colorize.image { src, files, root, offset, etag }
 //     -> { status: 'missing' } | { status: 'unchanged', etag }
 //      | { status: 'data', mime, size, etag, data (base64 of one chunk), done }
+//   colorize.open { href, files, root }
+//     -> { status: 'opened' | 'missing' | 'failed' }, or { status: 'same' } for the document itself
 //
 // Only workspaces on this machine are searched, and paths the frame sends back are checked
-// against them again before anything is read. Bundled to worker.mjs by tools/build.mjs.
+// against them again before anything is read or opened. Bundled to worker.mjs by tools/build.mjs.
 import path from 'node:path'
 import { createFileIndex, isInside, isMarkdownPath, type ListFiles } from './files'
-import { CHUNK_BYTES, findLocalImage, imageMime, isRemote, MAX_IMAGE_BYTES, readChunk } from './local'
+import { CHUNK_BYTES, findLinkedFile, findLocalImage, imageMime, isRemote, MAX_IMAGE_BYTES, readChunk } from './local'
 import { locateDocument } from './locate'
 import { createRemoteCache, type RemoteImage } from './remote'
 
@@ -26,6 +28,8 @@ export type ImageAnswer =
   | { status: 'missing' }
   | { status: 'unchanged'; etag: string }
   | { status: 'data'; mime: string; size: number; etag: string; data: string; done: boolean }
+
+export type OpenAnswer = { status: 'opened' | 'missing' | 'failed' | 'same' }
 
 const MISSING: ImageAnswer = { status: 'missing' }
 
@@ -89,6 +93,52 @@ export function createImageService(deps: {
     return found ?? { files: [], root: focused }
   }
 
+  /** Where the document is, as the frame says, kept to this machine's workspaces. */
+  const placeOf = (args: Record<string, unknown>, list: Workspace[]): { files: string[]; root: string | null; roots: string[] } => {
+    const roots = rootsOf(list)
+    return {
+      roots,
+      root: typeof args.root === 'string' && roots.includes(args.root) ? args.root : null,
+      files: (Array.isArray(args.files) ? args.files : []).filter(
+        (f): f is string => typeof f === 'string' && isMarkdownPath(f) && roots.some((r) => isInside(f, r))
+      )
+    }
+  }
+
+  async function open(input: unknown): Promise<OpenAnswer> {
+    const args = record(input)
+    const href = typeof args.href === 'string' ? args.href.trim() : ''
+    if (!href || href.length > 4096) {
+      return { status: 'missing' }
+    }
+    const list = await localWorkspaces()
+    const place = placeOf(args, list)
+    const file = (await findLinkedFile({ src: href, ...place, listFiles }))?.named
+    if (!file) {
+      return { status: 'missing' }
+    }
+    if (place.files.length === 1 && place.files[0] === file) {
+      return { status: 'same' }
+    }
+    // The document's own workspace when the file is in it, else the innermost one that holds it.
+    const within = list
+      .filter((w) => w.id && isInside(file, path.resolve(w.path as string)))
+      .sort((a, b) => Number(path.resolve(b.path as string) === place.root) - Number(path.resolve(a.path as string) === place.root) ||
+        (b.path as string).length - (a.path as string).length)[0]
+    if (!within) {
+      return { status: 'missing' }
+    }
+    try {
+      await host.call('editor.open', {
+        workspaceId: within.id,
+        path: path.relative(path.resolve(within.path as string), file).split(path.sep).join('/')
+      })
+      return { status: 'opened' }
+    } catch {
+      return { status: 'failed' }
+    }
+  }
+
   async function image(input: unknown): Promise<ImageAnswer> {
     const args = record(input)
     const src = typeof args.src === 'string' ? args.src.trim() : ''
@@ -111,12 +161,7 @@ export function createImageService(deps: {
       return answer({ etag: img.etag, mime: img.mime, size: img.bytes.length, offset, known, read: async () => img.bytes.subarray(offset, offset + CHUNK_BYTES) })
     }
 
-    const roots = rootsOf(await localWorkspaces()) // cached; asked once per chunk, so no focus lookup here
-    const root = typeof args.root === 'string' && roots.includes(args.root) ? args.root : null
-    const files = (Array.isArray(args.files) ? args.files : []).filter(
-      (f): f is string => typeof f === 'string' && isMarkdownPath(f) && roots.some((r) => isInside(f, r))
-    )
-    const found = await findLocalImage({ src, files, root, roots, listFiles })
+    const found = await findLocalImage({ src, ...placeOf(args, await localWorkspaces()), listFiles }) // the list is cached: asked once per chunk
     const mime = found && imageMime(found.path)
     if (!found || !mime || found.size > MAX_IMAGE_BYTES) {
       return MISSING
@@ -124,7 +169,7 @@ export function createImageService(deps: {
     return answer({ etag: `${found.mtimeMs}-${found.size}`, mime, size: found.size, offset, known, read: () => readChunk(found.path, offset) })
   }
 
-  return { locate, image }
+  return { locate, image, open }
 }
 
 async function answer(a: {
@@ -170,4 +215,5 @@ export default function activate(orca: Orca): void {
   const service = createImageService({ host: orca.host, remoteAllowed: () => remoteOn })
   orca.panels.handle('colorize.locate', (input) => service.locate(input))
   orca.panels.handle('colorize.image', (input) => service.image(input))
+  orca.panels.handle('colorize.open', (input) => service.open(input))
 }

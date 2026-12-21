@@ -30,6 +30,22 @@ test('finds the open file and reads the image next to it', async () => {
   await worker.deactivate()
 })
 
+test('opens a linked file, which the manifest must allow', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'md-colorize-worker-'))
+  writeFileSync(join(root, 'readme.md'), 'x')
+  writeFileSync(join(root, 'setup.md'), 'y')
+  const host = mockHost({
+    results: {
+      'workspace.list': { workspaces: [{ id: 'w1', kind: 'folder', name: 'repo', path: root, branch: null, hostId: 'local' }], truncated: false },
+      'editor.open': { opened: true }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  assert.deepEqual(await worker.request('colorize.open', { href: './setup.md', files: [join(root, 'readme.md')], root }), { status: 'opened' })
+  assert.deepEqual(host.refusals, [])
+  await worker.deactivate()
+})
+
 test('web images are off when the setting is off', async () => {
   const host = mockHost({ settings: { remoteImages: false }, results: { 'workspace.list': { workspaces: [], truncated: false }, 'workspace.readContext': null } })
   const worker = await mountWorker(main, { host })

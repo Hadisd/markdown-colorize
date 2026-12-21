@@ -12,10 +12,11 @@ A colorful, editable view for Markdown and MDX files. It adds a **Colorized** vi
 - **Code blocks** highlighted for 25+ languages, with a Copy button.
 - **Math** with `$inline$`, `$$display$$` and `math` blocks.
 - **Diagrams** from `mermaid` blocks, drawn in the page's colors.
+- **Links** open with a click: web addresses in the browser, `#headings` on the page, and other files (`./docs/setup.md`, `/docs/setup.md` from the workspace root) in an Orca tab. While editing, use `Ctrl/Cmd+click`.
 - **Images** from files next to the document (`./img/a.png`, `/docs/a.png` from the workspace root) and from the web, plus `<img>` tags with their `width`.
 - **Badges** from shields.io and similar: fixed badges are drawn as colored pills, live ones (build status, version) load the real badge.
 - **MDX:** `import`, `export` and JSX show as code; the Markdown around them stays Markdown.
-- **Click to edit:** click a code line or list item to edit just that part while the rest stays visible. Click a paragraph or heading to edit its Markdown. Focus a block and press Enter to edit the whole block. Click away, on empty space or on another block, or press Esc to see it formatted again; a second Esc leaves the block. `Ctrl/Cmd+B` and `Ctrl/Cmd+I` toggle bold and italic in Markdown, and `Ctrl/Cmd+click` opens a link.
+- **Click to edit:** click a code line or list item to edit just that part while the rest stays visible. Click a paragraph or heading to edit its Markdown. Focus a block and press Enter to edit the whole block. Click away, on empty space or on another block, or press Esc to see it formatted again; a second Esc leaves the block. `Ctrl/Cmd+B` and `Ctrl/Cmd+I` toggle bold and italic in Markdown.
 - **Format bar:** select text, on the page or while editing, and a bar above it makes it bold, italic, struck through, highlighted, code or a link; a format that is on is lit, and clicking it takes it off. `Ctrl/Cmd+B` and `Ctrl/Cmd+I` work on the selection too.
 - **Drag to move:** the block you clicked has a grip on its left. Drag it to move the block; a line shows where it will land, and the page scrolls near its edges. A folded heading takes its whole section along, Esc cancels, and a move is one undo step. A move that would change how the Markdown around it reads is refused.
 - **Undo and redo** for the whole page (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` or the toolbar buttons): each editing session is one step. In an open block they take back your typing there first, then earlier changes. The steps are cleared if another tool changes the file.
@@ -55,6 +56,7 @@ Changes save as you type, and the view follows edits made elsewhere. Toolbar cho
 ## Limits
 
 - An image that can't be found or downloaded shows its alt text. A path starting with `/` is read from the root of the Orca workspace the file is in, which may be a folder above the repository.
+- Links open files inside your Orca workspaces only, which needs the plugin's `workspace:write` access. A link to a heading in another file opens the file at its top: Orca can't be told where to scroll.
 - Raw HTML is cleaned to a short list of safe tags. MDX components are shown as code, not run.
 - If concurrent changes are too large to merge, both versions are saved between `<<<<<<<` and `>>>>>>>` conflict markers.
 - Orca currently gives custom editors text but no file identity. Reading positions use the file path when the worker can uniquely locate it. Otherwise they use the document content and workspace: identical unlocated copies share a position, and changing their text starts a new position. Reading positions require the plugin's `storage:own` access.
