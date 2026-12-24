@@ -33,8 +33,11 @@ test('toggles one character and refuses anything that is not a box', () => {
 
 test('render: a box is a button that says whether it is done', () => {
   const html = renderBlocks('- [ ] open\n- [x] done\n').blocks[0].html
-  assert.match(html, /<button type="button" class="task todo" aria-pressed="false" aria-label="To do"><\/button>\s+open/)
-  assert.match(html, /<button type="button" class="task done" aria-pressed="true" aria-label="Done"><\/button>\s+done/)
+  assert.match(html, /<button type="button" class="task todo" aria-pressed="false" aria-label="To do"><\/button>\s+<span class="task-text">open<\/span>/)
+  assert.match(html, /<button type="button" class="task done" aria-pressed="true" aria-label="Done"><\/button>\s+<span class="task-text">done<\/span>/)
+  // The list under a task is not part of its text.
+  assert.match(renderBlocks('- [x] **a**\n  - [ ] b\n').blocks[0].html, /<span class="task-text"><strong>a<\/strong><\/span>\s*<ul>/)
+  assert.match(renderBlocks('- [x] a\n\n- [ ] b\n').blocks[0].html, /<li class="has-task"><p class="task-line"><button[^>]*><\/button> <span class="task-text">a<\/span><\/p>/)
 })
 
 test('every block draws exactly the boxes the Markdown has, in the same state', () => {

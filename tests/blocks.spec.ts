@@ -299,6 +299,10 @@ test('list item ranges keep nested indentation and exclude separators between it
   assert.deepEqual(items(listItemRanges(text, [parent])), ['   - Nested\n     - Deep', '   - Other'])
   assert.deepEqual(items(listItemRanges(text, [parent, parent])), ['     - Deep'])
   assert.deepEqual(listItemRanges('- - Child', [parent]), [{ from: 2, to: 9 }])
+  // Under a task, with its box, also with blank lines between the items.
+  for (const [task, want] of [['- [x] A\n  - b\n  - c\n- d', ['  - b', '  - c']], ['- [ ] A\n\n  - b\n\n  - [x] c\n\n- d', ['  - b', '  - [x] c']], ['- [x] A\n\n  More\n\n  - b', ['  - b']]] as const) {
+    assert.deepEqual(listItemRanges(task, [parent]).map(({ from, to }) => task.slice(from, to)), want)
+  }
 })
 
 test('a block gets only the reference definitions it uses, and its links still work', () => {

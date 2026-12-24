@@ -204,6 +204,20 @@ export const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: bool
           .join('')
         return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>\n`
       },
+      listitem({ tokens }: Tokens.ListItem): string {
+        // A task's own text is in a span, so that a done one can be struck through without the list under it.
+        const task = (box: string, text: string): string => `${box}<span class="task-text">${text}</span>`
+        const [first, second, ...rest] = tokens
+        let inner: string
+        if (first?.type === 'checkbox' && second?.type === 'text') {
+          inner = task(this.parser.parse([first]), this.parser.parse([second])) + this.parser.parse(rest)
+        } else if (first?.type === 'paragraph' && first.tokens?.[0]?.type === 'checkbox') {
+          // With blank lines between the items, the box is in the paragraph.
+          const [box, ...text] = first.tokens
+          inner = `<p class="task-line">${task(this.parser.parseInline([box]), this.parser.parseInline(text))}</p>\n${this.parser.parse(tokens.slice(1))}`
+        } else inner = this.parser.parse(tokens)
+        return `<li${inner.includes('<button type="button" class="task ') ? ' class="has-task"' : ''}>${inner}</li>\n`
+      },
       checkbox({ checked }: Tokens.Checkbox): string {
         // A button: the editor (editor/tasks.ts) ticks or clears it in the file on click.
         return `<button type="button" class="task ${checked ? 'done' : 'todo'}" aria-pressed="${checked}" aria-label="${checked ? 'Done' : 'To do'}"></button> `

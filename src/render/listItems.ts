@@ -42,11 +42,13 @@ export function listItemRanges(source: string, parents: ListParent[] = []): { fr
     // Find the nested list in the parent's parsed text without mistaking a matching code sample for it.
     let at = 0
     for (const token of item.tokens) {
-      const found = item.text.indexOf(token.raw, at)
+      if (token.type === 'checkbox') continue // marked leaves a task's box out of the item's text
+      const raw = item.task && at === 0 ? token.raw.replace(/^\[[ xX]\] +/, '') : token.raw
+      const found = item.text.indexOf(raw, at)
       if (found < 0 || item.text.slice(at, found).trim() !== '') return []
       at = found
       if (token === nested) break
-      at += token.raw.length
+      at += raw.length
     }
     const offsets = listOffsets(item.raw, item.text)
     if (!offsets) return []
