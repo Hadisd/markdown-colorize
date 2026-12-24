@@ -42,7 +42,7 @@ export const fontOf = (typography: unknown): string => {
  *  which does not tell. Known before the page is drawn: a font that comes later lays it all out again. */
 export const readOrcaFont = async (): Promise<string> => {
   try {
-    return fontOf(await orca.host.call('editor.readTypography'))
+    return orca.host.has('editor.readTypography') ? fontOf(await orca.host.call('editor.readTypography')) : ''
   } catch {
     return ''
   }
