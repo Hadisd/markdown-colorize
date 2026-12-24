@@ -1,4 +1,5 @@
-// Real-layout regression tests. Run `npm run test:reading-position`, then open the printed URL.
+// Real-layout regression tests. Run `npm run test:browser`, then open the printed URL.
+import { setSpan } from '../editor/blocks'
 import { positionKey, trackReadingPosition, type ReadingPosition } from '../editor/readingPosition'
 
 const pause = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -21,7 +22,7 @@ function mount(file: string, options: { delay?: number; broken?: boolean; short?
   for (let i = 0; i < 60; i++) {
     const block = document.createElement('div')
     block.className = 'blk'
-    block.dataset.from = String(i * 100)
+    setSpan(block, i * 100, i * 100 + 98)
     block.style.height = options.short ? '10px' : '80px'
     block.textContent = `Paragraph ${i}`
     content.append(block)

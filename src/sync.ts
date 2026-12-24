@@ -1,23 +1,20 @@
-import { diffChars } from 'diff'
+import { diffChars, diffLines } from 'diff'
+import { commonEnds } from '../editor/commonEnds'
 
-type Edit = { from: number; to: number; insert: string }
+export type Edit = { from: number; to: number; insert: string }
 
 function changedSpan(base: string, changed: string): Edit {
-  let from = 0
-  while (from < base.length && from < changed.length && base[from] === changed[from]) from++
-  let to = base.length
-  let end = changed.length
-  while (to > from && end > from && base[to - 1] === changed[end - 1]) {
-    to--
-    end--
-  }
-  return { from, to, insert: changed.slice(from, end) }
+  const { start, end } = commonEnds(base, changed)
+  return { from: start, to: base.length - end, insert: changed.slice(start, changed.length - end) }
 }
 
 /** Separate changed ranges, in offsets into the original text. */
 function editsBetween(base: string, changed: string): Edit[] | null {
   const parts = diffChars(base, changed, { timeout: 100, maxEditLength: 2000 })
-  if (!parts) return null
+  return parts ? editsIn(parts) : null
+}
+
+function editsIn(parts: { value: string; added?: boolean; removed?: boolean }[]): Edit[] {
   const edits: Edit[] = []
   let at = 0
   for (const part of parts) {
@@ -38,6 +35,19 @@ function editsBetween(base: string, changed: string): Edit[] | null {
     }
   }
   return edits
+}
+
+/** What turns `before` into `after`, in order, found by line and then cut to the text that differs.
+ *  A file too different to compare in time gives one change. */
+export function changesBetween(before: string, after: string): Edit[] {
+  if (before === after) return []
+  const whole = changedSpan(before, after)
+  const parts = diffLines(before, after, { timeout: 100 })
+  if (!parts) return [whole]
+  return editsIn(parts).map((e) => {
+    const span = changedSpan(before.slice(e.from, e.to), e.insert)
+    return { from: e.from + span.from, to: e.from + span.to, insert: span.insert }
+  })
 }
 
 /** Keeps separate edits on both sides; only overlapping edits use the file on disk. */

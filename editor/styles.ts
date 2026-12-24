@@ -124,7 +124,7 @@ pre::-webkit-scrollbar-corner, .math-block::-webkit-scrollbar-corner, .diagram::
 #outline .ofold svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .12s; }
 #outline .orow.collapsed .ofold svg { transform: none; }
 #outline .ofold:hover { color: var(--fg); background: var(--code-bg); }
-@media (max-width: 760px) { #outline { display: none; } #doc { padding: 16px; } }
+@media (max-width: 760px) { #outline { display: none; } #doc { padding: 16px 20px; } }
 
 h1, h2, h3, h4, h5, h6 { line-height: 1.3; margin: 1.5em 0 .5em; font-weight: 650; position: relative; }
 h1 { color: var(--pink); font-size: 1.9em; border-bottom: 1px solid var(--line); padding-bottom: .25em; margin-top: .4em; }
@@ -208,7 +208,11 @@ tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--fg) 3%, trans
 .copy { font: inherit; text-transform: none; color: var(--dim); background: transparent; border: 0; cursor: pointer; padding: 1px 6px; border-radius: 4px; }
 .copy:hover { color: var(--fg); background: var(--line); }
 pre { margin: 0; padding: 12px 14px; overflow-x: auto; }
-pre code { font-family: var(--md-code-font, ui-monospace, "SF Mono", Menlo, Consolas, monospace); font-size: calc(var(--md-size, 15px) * .87); line-height: 1.6; color: var(--fg); background: none; }
+pre code, pre .lines > span { font-family: var(--md-code-font, ui-monospace, "SF Mono", Menlo, Consolas, monospace); font-size: calc(var(--md-size, 15px) * .87); line-height: 1.6; color: var(--fg); background: none; }
+/* A long block's lines are in boxes (src/render/lineBoxes.ts) that cannot be seen: a line is as tall as with only the
+   pre and the code around it, and the longest one keeps its distance from the right edge. */
+pre .lines { display: block; font: var(--md-size, 15px)/1.7 monospace; }
+pre .lines > span { padding-right: 14px; box-decoration-break: clone; }
 .tree-block pre { font-family: var(--md-code-font, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
   font-size: calc(var(--md-size, 15px) * .87); line-height: 1.2; }
 .tree-block pre code { font: inherit; }
@@ -301,11 +305,19 @@ a:has(.badge) { text-decoration: none; }
 ::highlight(find) { background-color: color-mix(in srgb, var(--yellow) 38%, transparent); color: inherit; }
 ::highlight(find-current) { background-color: color-mix(in srgb, var(--orange) 75%, transparent); color: var(--bg); }
 
+/* The blocks are in parts (blocks.ts), which draw nothing. Positioned, a part is a layer of its own: a letter
+   typed in one is painted without looking through the others again. */
+.part { position: relative; }
+/* A part still to be laid out (layOutLater.ts), and about how tall it will be. */
+.part.later { content-visibility: auto; contain-intrinsic-size: auto 2400px; }
+
 /* ---- Click a block to edit it (CodeMirror inside the block) ---- */
 .blk { border-radius: 6px; }
-#doc.editable .blk:not(.editing):hover { background: color-mix(in srgb, var(--fg) 3.5%, transparent); cursor: text; }
+/* Not in the :hover rule: a cursor is inherited, and all of a block would be styled again when the mouse enters it. */
+#doc.editable .blk { cursor: text; }
+#doc.editable .blk:not(.editing):hover { background: color-mix(in srgb, var(--fg) 3.5%, transparent); }
 .blk.editing { outline: 1px solid color-mix(in srgb, var(--lav) 55%, transparent); background: color-mix(in srgb, var(--lav) 5%, transparent);
-  padding: 4px 10px; margin: 8px -10px; border-radius: 8px; }
+  padding: 4px 6px; margin: 8px -6px; border-radius: 8px; } /* the grip and the + need the rest of the margin */
 /* The frame of a block being edited fades in. */
 @keyframes edit-in { from { outline-color: transparent; background-color: transparent; } }
 .blk.editing, .code-line-editor, .list-item-editor { animation: edit-in .16s ease-out; }
@@ -321,21 +333,22 @@ a:has(.badge) { text-decoration: none; }
 #format-bar b { font-weight: 750; } #format-bar i { font-family: Georgia, serif; font-size: 16px; }
 @keyframes bar-in { from { opacity: 0; translate: 0 4px; } }
 /* ---- Moving a block (moveBlock.ts): the grip left of the clicked block, outside a heading's chevron, and where it will land ---- */
-#grip { position: absolute; z-index: 6; width: 18px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none;
+#grip, #add-block { position: absolute; z-index: 6; width: 16px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none;
   color: var(--dim); cursor: grab; touch-action: none; display: flex; align-items: center; justify-content: center;
   animation: grip-in .16s ease-out; }
-#grip[hidden] { display: none; }
-#grip:hover { color: var(--fg); background: var(--code-bg); }
+#grip[hidden], #add-block[hidden] { display: none; }
+#add-block { cursor: pointer; }
+#grip:hover, #add-block:hover { color: var(--fg); background: var(--code-bg); }
 @keyframes grip-in { from { opacity: 0; } }
-#drop-line { position: absolute; top: 0; height: 2px; border-radius: 2px; background: var(--lav); opacity: 0; pointer-events: none;
+.drop-line { position: absolute; top: 0; height: 2px; border-radius: 2px; background: var(--lav); opacity: 0; pointer-events: none;
   z-index: 4; will-change: translate; transition: translate .14s ease-out, opacity .1s; }
-#drop-line.on { opacity: 1; }
+.drop-line.on { opacity: 1; }
 .blk.moving, #grip.held { will-change: translate; } /* their own layers: the page is not painted again */
 .blk.moving { position: relative; z-index: 5; background: var(--code-bg); pointer-events: none;
   box-shadow: 0 0 0 8px var(--code-bg), 0 0 0 9px var(--line), 0 10px 28px rgb(0 0 0 / .35); }
 #grip.held { cursor: grabbing; }
-@media (max-width: 760px) { #grip { width: 14px; } }
-@media (prefers-reduced-motion: reduce) { .blk.editing, .code-line-editor, .list-item-editor, #grip, #format-bar { animation: none; } #drop-line { transition: none; } }
+@media (max-width: 760px) { #grip, #add-block { width: 14px; } .blk.editing { padding: 4px; margin: 8px -4px; } .blk.editing-part { padding: 0; margin: 0; } }
+@media (prefers-reduced-motion: reduce) { .blk.editing, .code-line-editor, .list-item-editor, #grip, #add-block, #format-bar { animation: none; } .drop-line { transition: none; } }
 .blk.editing-part { outline: none; background: none; padding: 0; margin: 0; }
 .code-line-editor { display: inline-block; width: 100%; vertical-align: top; white-space: normal;
   line-height: 1.6; font-style: normal; font-weight: 400; }

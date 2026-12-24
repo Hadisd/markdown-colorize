@@ -1,8 +1,14 @@
 // Draws ```mermaid blocks, taking colors from the same CSS variables as the rest of the page, so
-// diagrams follow Auto, Dark, Light and Dim. Mermaid is imported statically: Orca's frame loader
-// never finished a dynamic import() of it, so a lazy load left every diagram as plain source.
+// diagrams follow Auto, Dark, Light and Dim. Mermaid is by far the largest part of the plugin, so it is
+// loaded when a page has its first diagram: loaded with the rest, every file took three times as long to open.
 
-import mermaid from './vendor/mermaid.js'
+import { el } from './dom'
+
+let library: Promise<typeof import('./vendor/mermaid.js').default> | undefined
+const loadMermaid = () => (library ??= import('./vendor/mermaid.js').then((m) => m.default, (error) => {
+  library = undefined // the next draw tries again
+  throw error
+}))
 
 type Rgb = [number, number, number]
 
@@ -67,6 +73,9 @@ const themeVariables = (): Record<string, unknown> => {
   }
 }
 
+const errorNote = (what: string, error: unknown): HTMLElement =>
+  el('div', { class: 'diagram-error' }, `${what}: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`)
+
 let run = 0
 // Drawn SVG by diagram source. Clicking a block redraws the page around it; without this every
 // diagram would go through Mermaid again on each click, which is what made editing feel slow.
@@ -102,6 +111,10 @@ export async function renderDiagrams(root: HTMLElement, restyle = false): Promis
     return
   }
   try {
+    const mermaid = await loadMermaid()
+    if (mine !== run) {
+      return
+    }
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
@@ -133,15 +146,9 @@ export async function renderDiagrams(root: HTMLElement, restyle = false): Promis
         if (mine !== run) {
           return
         }
-        const note = document.createElement('div')
-        note.className = 'diagram-error'
-        note.textContent = `Diagram error: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`
-        const code = document.createElement('code')
-        code.className = 'hljs'
-        code.textContent = source
-        const pre = document.createElement('pre')
-        pre.append(code)
-        block.replaceChildren(note, pre)
+        const pre = el('pre')
+        pre.append(el('code', { class: 'hljs' }, source))
+        block.replaceChildren(errorNote('Diagram error', error), pre)
         block.classList.add('failed')
         block.classList.remove('stale')
       }
@@ -150,10 +157,7 @@ export async function renderDiagrams(root: HTMLElement, restyle = false): Promis
     // The library would not load or start: say so above the source, which stays visible.
     for (const block of blocks) {
       if (!block.querySelector('.diagram-error')) {
-        const note = document.createElement('div')
-        note.className = 'diagram-error'
-        note.textContent = `Diagrams are unavailable: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`
-        block.prepend(note)
+        block.prepend(errorNote('Diagrams are unavailable', error))
       }
     }
   }

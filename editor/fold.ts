@@ -1,7 +1,9 @@
 // Folding: a chevron beside a heading hides the blocks under it, down to the next heading of the
 // same or a higher level. The page is a flat list of blocks (one per heading, paragraph, list...),
 // so a fold only marks blocks hidden; nothing is moved or drawn again.
+import { blocksOf, previousBlock } from './blocks'
 import { icon } from './icon'
+import { keepIds, type KeptAt } from './keptIds'
 
 /**
  * For each block: hidden (inside a folded section) and, for a heading, whether it has anything
@@ -19,24 +21,32 @@ export function foldLayout(depths: number[], folded: boolean[]): { hidden: boole
   return { hidden, empty }
 }
 
-type Store = { get(key: string): Promise<unknown>; set(key: string, value: { ids: string[] }): Promise<unknown> }
-
-const CHEVRON = icon('<path d="M4 6l4 4 4-4"/>')
-
 /** The heading a block shows, if it is one the outline lists (it has a # anchor). */
 const headingOf = (blk: Element): HTMLElement | null => {
   const h = blk.firstElementChild
   return h instanceof HTMLElement && /^H[1-6]$/.test(h.tagName) && h.querySelector(':scope > a.anchor') ? h : null
 }
+/** A heading's level, 0 for any other block. */
+export const levelOf = (blk: Element | undefined): number => Number((blk && headingOf(blk))?.tagName[1] ?? 0)
+
+const label = (button: HTMLElement, isFolded: boolean): void => {
+  const text = isFolded ? 'Unfold section' : 'Fold section'
+  button.setAttribute('aria-expanded', String(!isFolded))
+  button.setAttribute('aria-label', text)
+  button.title = text
+}
+
+/** What is known of a block: its heading, read from the element `first`, and the classes it has now. */
+type Known = { first: Element | null; depth: number; id: string; button: HTMLElement | null; hidden: boolean; folded: boolean; empty: boolean }
 
 export function mountFolding(options: {
   docEl: HTMLElement
   /** Where the folds of this document are kept between visits, once that is known. */
-  storage: Promise<{ store: Store; key: string } | null>
+  storage: KeptAt
   /** After any fold or unfold, and when the headings change: for the Fold all button. */
   onChange?: (state: { folded: boolean; foldable: boolean }) => void
 }): {
-  /** Marks the blocks on the page now; a redraw calls it before putting the scroll position back. */
+  /** Blocks came or went: folds them again. A redraw calls it before putting the scroll position back. */
   refresh(): void
   /** Opens the folded sections that hide `node`. */
   reveal(node: Node | null | undefined): void
@@ -48,87 +58,75 @@ export function mountFolding(options: {
   setAll(fold: boolean): void
 } {
   const { docEl } = options
-  const folded = new Set<string>()
-  let saved: { store: Store; key: string } | null = null
-  let touched = false // folded or opened here before the saved folds arrived: those do not override it
+  const chevron = document.createElement('button') // copied for each heading
+  chevron.type = 'button'
+  chevron.className = 'fold'
+  chevron.tabIndex = -1 // the keyboard folds with ← and → on the heading
+  chevron.innerHTML = icon('<path d="M4 6l4 4 4-4"/>')
 
-  const blocks = (): HTMLElement[] => Array.from(docEl.children).filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('blk'))
-  // A heading being edited shows an editor in place of its heading: it keeps the level and id it had.
-  const info = (blk: HTMLElement): { depth: number; id: string } => {
+  const known = new WeakMap<Element, Known>()
+  /** The block's heading, read again only when its content was replaced. */
+  const info = (blk: HTMLElement): Known => {
+    const first = blk.firstElementChild
+    const was = known.get(blk)
+    // A heading being edited shows an editor in place of its heading: it keeps the level and id it had.
+    if (was && (was.first === first || blk.classList.contains('editing'))) return was
     const h = headingOf(blk)
+    const now: Known = { hidden: false, folded: false, empty: false, ...was, first, depth: h ? Number(h.tagName[1]) : 0, id: h?.id ?? '', button: null }
     if (h) {
-      blk.dataset.foldDepth = h.tagName[1]
-      blk.dataset.foldId = h.id
-    } else if (!blk.classList.contains('editing')) {
-      delete blk.dataset.foldDepth
-      delete blk.dataset.foldId
+      now.button = h.querySelector<HTMLElement>(':scope > button.fold')
+      if (!now.button) h.prepend((now.button = chevron.cloneNode(true) as HTMLElement))
+      label(now.button, now.folded)
     }
-    return { depth: Number(blk.dataset.foldDepth ?? 0), id: blk.dataset.foldId ?? '' }
+    known.set(blk, now)
+    return now
   }
 
   const apply = (): void => {
-    const list = blocks()
+    const list = blocksOf(docEl)
     const heads = list.map(info)
     const { hidden, empty } = foldLayout(heads.map((h) => h.depth), heads.map((h) => h.depth > 0 && folded.has(h.id)))
+    let anyHidden = false
     let anyFolded = false
     let foldable = false
     list.forEach((blk, i) => {
-      const { depth, id } = heads[i]
-      const isFolded = depth > 0 && folded.has(id) && !empty[i]
-      blk.classList.toggle('fold-hidden', hidden[i])
-      blk.classList.toggle('folded', isFolded)
-      blk.classList.toggle('fold-empty', depth > 0 && empty[i])
-      anyFolded ||= isFolded
-      foldable ||= depth > 0 && !empty[i]
-      const h = headingOf(blk)
-      if (!h) return
-      let button = h.querySelector<HTMLButtonElement>(':scope > button.fold')
-      if (!button) {
-        button = document.createElement('button')
-        button.type = 'button'
-        button.className = 'fold'
-        button.tabIndex = -1 // the keyboard folds with ← and → on the heading
-        button.innerHTML = CHEVRON
-        h.prepend(button)
+      const head = heads[i]
+      const isEmpty = head.depth > 0 && empty[i]
+      const isFolded = head.depth > 0 && folded.has(head.id) && !empty[i]
+      // Most blocks stay as they are, and a long file has thousands: only what changed is written.
+      if (hidden[i] !== head.hidden) blk.classList.toggle('fold-hidden', (head.hidden = hidden[i]))
+      if (isEmpty !== head.empty) blk.classList.toggle('fold-empty', (head.empty = isEmpty))
+      if (isFolded !== head.folded) {
+        blk.classList.toggle('folded', (head.folded = isFolded))
+        if (head.button) label(head.button, isFolded)
       }
-      button.setAttribute('aria-expanded', String(!isFolded))
-      button.setAttribute('aria-label', isFolded ? 'Unfold section' : 'Fold section')
-      button.title = isFolded ? 'Unfold section' : 'Fold section'
+      anyHidden ||= hidden[i]
+      anyFolded ||= isFolded
+      foldable ||= head.depth > 0 && !empty[i]
     })
     // Tab reaches the page through one block: never one folded out of sight.
-    const stop = docEl.querySelector<HTMLElement>('.blk.fold-hidden[tabindex="0"]')
+    const stop = anyHidden ? docEl.querySelector<HTMLElement>('.blk.fold-hidden[tabindex="0"]') : null
     if (stop) {
       stop.setAttribute('tabindex', '-1')
-      let up = stop.previousElementSibling
-      while (up && (!up.classList.contains('blk') || up.classList.contains('fold-hidden'))) up = up.previousElementSibling
+      let up = previousBlock(stop)
+      while (up?.classList.contains('fold-hidden')) up = previousBlock(up)
       ;(up ?? docEl.querySelector('.blk:not(.fold-hidden)'))?.setAttribute('tabindex', '0')
     }
     options.onChange?.({ folded: anyFolded, foldable })
   }
 
-  const save = (): void => {
-    if (!saved) return
-    // Only headings still on the page: a renamed heading's old fold is dropped.
-    const ids = [...folded].filter((id) => blocks().some((b) => b.dataset.foldId === id))
-    saved.store.set(saved.key, { ids }).catch(() => {
-      // The fold still applies in this tab; it just is not kept.
-    })
-  }
+  const kept = keepIds({ storage: options.storage, shown: () => blocksOf(docEl).map((b) => info(b).id), apply })
+  const folded = kept.ids
 
   const set = (blk: Element | null | undefined, fold: boolean): void => {
     if (!(blk instanceof HTMLElement)) return
     const { depth, id } = info(blk)
     if (depth === 0 || !id || folded.has(id) === fold) return
-    touched = true
     if (fold) folded.add(id)
     else folded.delete(id)
-    apply()
-    save()
+    kept.changed()
   }
 
-  // Blocks come and go on every redraw and edit: fold them again as they arrive.
-  const changes = new MutationObserver(apply)
-  changes.observe(docEl, { childList: true })
   docEl.addEventListener('click', (event) => {
     const button = (event.target as HTMLElement).closest('button.fold')
     if (!button) return
@@ -145,20 +143,6 @@ export function mountFolding(options: {
     set(blk, event.key === 'ArrowLeft')
   })
 
-  void options.storage.then(async (where) => {
-    if (!where) return
-    try {
-      const value = (await where.store.get(where.key)) as { ids?: unknown } | null | undefined
-      if (!touched && Array.isArray(value?.ids)) {
-        for (const id of value.ids) if (typeof id === 'string') folded.add(id)
-      }
-    } catch {
-      // Storage unavailable: folds last as long as the tab.
-    }
-    saved = where
-    apply()
-  })
-
   return {
     reveal(node) {
       const start = node instanceof Element ? node : node?.parentElement
@@ -167,39 +151,29 @@ export function mountFolding(options: {
       // Walk up: the nearest heading above of a lower level than the last one met may hide it.
       let limit = info(blk).depth || 7
       let changed = false
-      for (let b = blk.previousElementSibling; b && limit > 1; b = b.previousElementSibling) {
-        if (!(b instanceof HTMLElement) || !b.classList.contains('blk')) continue
+      for (let b = previousBlock(blk); b && limit > 1; b = previousBlock(b)) {
         const { depth, id } = info(b)
         if (depth > 0 && depth < limit) {
           limit = depth
           if (folded.delete(id)) changed = true
         }
       }
-      if (changed) {
-        touched = true
-        apply()
-        save()
-      }
+      if (changed) kept.changed()
     },
-    refresh() {
-      changes.takeRecords() // seen here: not a second time for the same redraw
-      apply()
-    },
+    refresh: apply,
     isFolded: (blk) => blk instanceof HTMLElement && blk.classList.contains('folded'),
     fold: (blk) => set(blk, true),
     setAll(fold) {
-      touched = true
       folded.clear()
       if (fold) {
-        const heads = blocks().map(info).filter((h) => h.depth > 0 && h.id)
+        const heads = blocksOf(docEl).map(info).filter((h) => h.depth > 0 && h.id)
         // A file's one title (its only heading of the top level) stays open: folded, it would hide
         // the whole file behind one line. Its sections fold instead.
         const top = Math.min(...heads.map((h) => h.depth))
         const titles = heads.filter((h) => h.depth === top)
         for (const h of heads) if (!(titles.length === 1 && h === titles[0])) folded.add(h.id)
       }
-      apply()
-      save()
+      kept.changed()
     }
   }
 }

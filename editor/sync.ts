@@ -1,6 +1,10 @@
-import { mergeText } from './vendor/sync.js'
+import { changesBetween, mergeText, type Edit } from './vendor/sync.js'
 
-export { mergeText }
+export { changesBetween, mergeText, type Edit }
+
+/** The line ending to write `text` with; `before` when it has no line break to tell from. */
+export const lineEnding = (text: string, before: string): string =>
+  text.includes('\r\n') ? '\r\n' : text.includes('\n') ? '\n' : before
 
 /** The only code that talks to Orca: gives the file's text, sends edits, and merges outside writes. */
 export function start() {

@@ -398,3 +398,20 @@ test('a heading is found on any line of a block, and not inside a long line', ()
   assert.match(html, /<h2 id="user-content-setext"/)
   assert.doesNotMatch(html, /<h1[^>]*>not a heading/)
 })
+
+test('names every JavaScript object has are ordinary text in the document', () => {
+  for (const name of ['constructor', '__proto__', 'hasOwnProperty']) {
+    const { blocks } = renderBlocks(`# Hi\n\n\`\`\`${name}\na < b\n\`\`\`\n`)
+    assert.equal(blocks.length, 2)
+    assert.match(blocks[1].html, /a &lt; b/)
+  }
+  assert.equal(renderBlocks('# a &constructor; b').toc[0].text, 'a &constructor; b')
+  assert.match(renderBlocks('![x](https://img.shields.io/badge/a-b-constructor)').blocks[0].html, /--b:var\(--lav\)/)
+})
+
+test('of two definitions with one label the first counts, and a label can hold an escaped bracket', () => {
+  const html = renderBlocks('[same] and [a \\] b]\n\n[same]: /first\n[SAME]: /second\n[a \\] b]: /escaped\n').blocks[0].html
+  assert.match(html, /href="\/first"/)
+  assert.doesNotMatch(html, /second/)
+  assert.match(html, /href="\/escaped"/)
+})

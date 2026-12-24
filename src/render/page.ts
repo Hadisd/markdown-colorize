@@ -1,0 +1,214 @@
+// marked, set up for one page: its headings get ids and go into the outline, and code, callouts, links,
+// images, tables and task boxes are drawn the way the editor expects.
+import { Marked, type Token, type Tokens } from 'marked'
+import { isTree } from '../tree'
+import { emojiInline, footnoteExtensions, markInline, mathBlock, mathInline, renderMath, type Notes } from './extensions'
+import { highlight } from './highlight'
+import { cleanHtml, imageHtml, safeUrl } from './html'
+import { inLineBoxes } from './lineBoxes'
+import { JSX_START } from './mdx'
+import { ANCHOR_PREFIX, decodeEntities, escapeHtml } from './text'
+
+export type TocEntry = { depth: number; text: string; id: string }
+
+// ---- callouts, like GitHub's  > [!NOTE]  (and Obsidian's extra kinds, with an optional title) ----
+
+// Every kind maps to one of five looks.
+const CALLOUT_LOOK: Record<string, string> = {
+  note: 'note', info: 'note', abstract: 'note', summary: 'note', tldr: 'note', todo: 'note',
+  tip: 'tip', hint: 'tip', success: 'tip', check: 'tip', done: 'tip',
+  important: 'important', example: 'important', quote: 'important', cite: 'important',
+  warning: 'warning', attention: 'warning', question: 'warning', help: 'warning', faq: 'warning',
+  caution: 'caution', danger: 'caution', error: 'caution', failure: 'caution', fail: 'caution',
+  missing: 'caution', bug: 'caution'
+}
+const CALLOUT_HEAD = new RegExp(`^\\s*\\[!(${Object.keys(CALLOUT_LOOK).join('|')})\\][+-]?[ \\t]*`, 'i')
+
+/** Splits inline tokens at the first line break or <br>, keeping nested emphasis tags balanced. */
+const splitInlineAtBreak = (tokens: Token[]): { before: Token[]; after: Token[]; found: boolean } => {
+  const before: Token[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]
+    if (t.type === 'br' || (t.type === 'html' && /^<br\s*\/?>$/i.test(t.raw.trim()))) {
+      return { before, after: tokens.slice(i + 1), found: true }
+    }
+    if ('tokens' in t && Array.isArray(t.tokens) && t.tokens.length > 0) {
+      const sub = splitInlineAtBreak(t.tokens)
+      if (sub.found) {
+        if (sub.before.length > 0) before.push({ ...t, tokens: sub.before } as Token)
+        const after: Token[] = []
+        if (sub.after.length > 0) after.push({ ...t, tokens: sub.after } as Token)
+        after.push(...tokens.slice(i + 1))
+        return { before, after, found: true }
+      }
+      before.push(t)
+      continue
+    }
+    if (t.type === 'text' && typeof t.text === 'string') {
+      const nl = t.text.indexOf('\n')
+      if (nl >= 0) {
+        const head = t.text.slice(0, nl)
+        const tail = t.text.slice(nl + 1)
+        if (head !== '') before.push({ ...t, text: head, raw: head } as Token)
+        const after: Token[] = []
+        if (tail !== '') after.push({ ...t, text: tail, raw: tail } as Token)
+        after.push(...tokens.slice(i + 1))
+        return { before, after, found: true }
+      }
+    }
+    before.push(t)
+  }
+  return { before, after: [], found: false }
+}
+
+// ---- the page ----
+
+/** A heading's text as the reader sees it: no HTML tags or pictures, and &amp; as "&". */
+export const plainText = (tokens: Token[]): string =>
+  tokens
+    .map((t): string => {
+      if (t.type === 'html' || t.type === 'image' || t.type === 'br') {
+        return ''
+      }
+      if ('tokens' in t && Array.isArray(t.tokens) && t.tokens.length > 0) {
+        return plainText(t.tokens)
+      }
+      if (!('text' in t)) {
+        return ''
+      }
+      return t.type === 'text' ? decodeEntities(String(t.text)) : String(t.text)
+    })
+    .join('')
+
+type MarkedPage = { md: Marked; addHeadingText: (plain: string, depth: number) => string }
+
+export const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, notes: Notes, source: string): MarkedPage => {
+  const md = new Marked({ gfm: true, breaks: false })
+  // GitHub's anchors (as github-slugger makes them): lower case, only letters, marks, digits, "_",
+  // "-" and spaces kept, and each space a "-", so "Foo & Bar" is #foo--bar, "🚀 Launch" is #-launch
+  // and "x²" is #x. A repeat takes the first free -1, -2...: "a", "a", "a-1" are #a, #a-1, #a-1-1.
+  const slug = (text: string): string => {
+    const base = text.toLowerCase().replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc} -]/gu, '').replace(/ /g, '-') || 'section'
+    let id = base
+    while (seen.has(id)) {
+      const n = (seen.get(base) ?? 0) + 1
+      seen.set(base, n)
+      id = `${base}-${n}`
+    }
+    seen.set(id, 0)
+    return id
+  }
+  /** Lists a heading in the outline and gives its id. */
+  const addHeadingText = (plain: string, depth: number): string => {
+    const id = slug(plain)
+    toc.push({ depth, text: plain.replace(/\s+/g, ' ').trim(), id })
+    return id
+  }
+  const addHeading = (tokens: Token[], depth: number): string => addHeadingText(plainText(tokens), depth)
+  // Block-extension start hooks scan the remaining file, even when their syntax never appears.
+  md.use({ extensions: [
+    ...(source.includes('$$') ? [mathBlock] : []),
+    ...(source.includes('$') ? [mathInline] : []),
+    markInline, emojiInline, ...footnoteExtensions(notes)
+  ] })
+  md.use({
+    renderer: {
+      heading({ tokens, depth }: Tokens.Heading): string {
+        const inner = this.parser.parseInline(tokens)
+        const id = addHeading(tokens, depth)
+        return `<h${depth} id="${ANCHOR_PREFIX}${id}"><a class="anchor" href="#${id}" data-href="#${id}">#</a>${inner}</h${depth}>\n`
+      },
+      code({ text, lang }: Tokens.Code): string {
+        const info = (lang ?? '').trim()
+        if (/^(math|katex)$/i.test(info)) {
+          return renderMath(text, true)
+        }
+        if (/^mermaid$/i.test(info)) {
+          // The editor draws the diagram after loading; until then (or if it fails) the source shows.
+          return (
+            `<div class="codeblock"><div class="code-head"><span>mermaid</span>` +
+            `<button class="copy" type="button">Copy</button></div>` +
+            `<div class="diagram" data-src="${escapeHtml(text)}"><pre><code class="hljs">${escapeHtml(text)}</code></pre></div></div>\n`
+          )
+        }
+        const label = info.split(/\s+/)[0] || 'text'
+        const kind = /\bmdx-module\b/.test(info) ? ' mdx-module' : /\bmdx-jsx\b/.test(info) ? ' mdx-jsx' : ''
+        const tree = isTree(text) ? ' tree-block' : ''
+        const colored = highlight(text.replace(/\n$/, ''), kind === ' mdx-jsx' ? 'xml' : info)
+        const shown = kind === ' mdx-module' ? 'mdx · import / export' : kind ? 'mdx · component' : label
+        return (
+          `<div class="codeblock${kind}${tree}"><div class="code-head"><span>${escapeHtml(shown)}</span>` +
+          `<button class="copy" type="button">Copy</button></div>` +
+          `<pre><code class="hljs">${tree ? colored : inLineBoxes(colored)}</code></pre></div>\n`
+        )
+      },
+      codespan({ text }: Tokens.Codespan): string {
+        // marked hands over the raw text; it must be escaped here or `<img onerror=...>` would run.
+        return `<code class="ic">${escapeHtml(text)}</code>`
+      },
+      blockquote({ tokens }: Tokens.Blockquote): string {
+        const first = tokens[0]
+        if (first?.type === 'paragraph' && Array.isArray(first.tokens) && first.tokens[0]?.type === 'text') {
+          const lead = first.tokens[0] as Tokens.Text
+          const m = CALLOUT_HEAD.exec(lead.text)
+          if (m) {
+            const kind = m[1].toLowerCase()
+            const tail = lead.text.slice(m[0].length)
+            const stripped: Token[] = [
+              ...(tail !== '' ? [{ ...lead, text: tail, raw: tail } as Token] : []),
+              ...first.tokens.slice(1)
+            ]
+            const { before, after } = splitInlineAtBreak(stripped)
+            const title = this.parser.parseInline(before).trim() || kind[0].toUpperCase() + kind.slice(1)
+            const firstBody = after.length > 0 ? this.parser.parseInline(after).trimStart() : ''
+            const rest = (firstBody ? `<p>${firstBody}</p>\n` : '') + this.parser.parse(tokens.slice(1))
+            return `<div class="callout callout-${CALLOUT_LOOK[kind]}"><div class="callout-title">${title}</div>${rest}</div>\n`
+          }
+        }
+        return `<blockquote>${this.parser.parse(tokens)}</blockquote>\n`
+      },
+      link({ href, title, tokens }: Tokens.Link): string {
+        const inner = this.parser.parseInline(tokens)
+        const url = safeUrl(href)
+        if (url === null) {
+          return inner
+        }
+        const t = title ? ` title="${escapeHtml(title)}"` : ''
+        return `<a href="${escapeHtml(url)}" data-href="${escapeHtml(url)}"${t}>${inner}</a>`
+      },
+      image({ href, text }: Tokens.Image): string {
+        return imageHtml(text, href)
+      },
+      html({ text, block }: Tokens.HTML | Tokens.Tag): string {
+        if (mdx && JSX_START.test(text)) {
+          if (!block) {
+            return `<code class="ic">${escapeHtml(text)}</code>` // a component inside a sentence stays in it
+          }
+          return `<div class="codeblock mdx-jsx"><div class="code-head"><span>jsx</span></div><pre><code class="hljs">${highlight(text.replace(/\n+$/, ''), 'xml')}</code></pre></div>\n`
+        }
+        // marked 16+ trims a block's line ending; keep one, so images on their own lines keep a gap.
+        const html = cleanHtml(text)
+        return block && !html.endsWith('\n') ? `${html}\n` : html
+      },
+      table(token: Tokens.Table): string {
+        const head = token.header
+          .map((cell, i) => `<th${token.align[i] ? ` align="${token.align[i]}"` : ''}>${this.parser.parseInline(cell.tokens)}</th>`)
+          .join('')
+        const rows = token.rows
+          .map(
+            (row) =>
+              `<tr>${row
+                .map((cell, i) => `<td${token.align[i] ? ` align="${token.align[i]}"` : ''}>${this.parser.parseInline(cell.tokens)}</td>`)
+                .join('')}</tr>`
+          )
+          .join('')
+        return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>\n`
+      },
+      checkbox({ checked }: Tokens.Checkbox): string {
+        // A button: the editor (editor/tasks.ts) ticks or clears it in the file on click.
+        return `<button type="button" class="task ${checked ? 'done' : 'todo'}" aria-pressed="${checked}" aria-label="${checked ? 'Done' : 'To do'}"></button> `
+      }
+    }
+  })
+  return { md, addHeadingText }
+}

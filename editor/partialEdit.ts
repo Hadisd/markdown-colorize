@@ -114,6 +114,19 @@ function codeRange(code: HTMLElement, from: number, to: number): Range {
   return range
 }
 
+/** The same for a line of a long block, whose lines are in boxes (src/render/lineBoxes.ts): it starts where its
+ *  own box does, not at the end of the one above. */
+function lineRange(code: HTMLElement, from: number, to: number): Range {
+  const boxes = Array.from(code.querySelectorAll<HTMLElement>(':scope > .lines > span'))
+  let start = 0
+  for (const box of boxes) {
+    const end = start + (box.textContent ?? '').length
+    if (from < end || box === boxes[boxes.length - 1]) return codeRange(box, from - start, to - start)
+    start = end
+  }
+  return codeRange(code, from, to)
+}
+
 function codeHit(block: HTMLElement, target: HTMLElement, raw: string, x: number, y: number): PartHit | undefined {
   const pre = target.closest('pre')
   const group = pre?.closest('.codeblock')
@@ -169,7 +182,7 @@ function codePart(block: HTMLElement, raw: string, hit: PartHit): EditPart | und
     mount() {
       const host = document.createElement('span')
       host.className = 'code-line-editor'
-      const range = codeRange(code, from, to)
+      const range = lineRange(code, from, to)
       const line = range.extractContents()
       range.insertNode(host)
       activeCode.set(code, { host, from, to, length })

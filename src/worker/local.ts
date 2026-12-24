@@ -28,6 +28,9 @@ const TYPES: Record<string, string> = {
 
 export const imageMime = (file: string): string | null => TYPES[path.extname(file).toLowerCase()] ?? null
 
+/** Changes when the file does. */
+export const imageEtag = (mtimeMs: number, size: number): string => `${mtimeMs}-${size}`
+
 export const isRemote = (src: string): boolean => /^https?:\/\//i.test(src.trim().replace(/^</, ''))
 
 /** The file path in an image source or a link, or null for a URL of another kind. */

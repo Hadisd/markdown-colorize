@@ -1,4 +1,4 @@
-// 1. Bundles src/render.ts (marked, highlight.js, KaTeX) into one ES module the editor imports.
+// 1. Bundles what the editor needs from npm into ES modules it imports, as a frame has no node_modules.
 // 2. Bundles the worker (src/worker/main.ts) into worker.mjs, which Orca runs in Node.js. It is not
 //    minified, so what it does with files and the network can be read in the file Orca runs.
 // 3. Writes KaTeX's stylesheet with its fonts inlined as data: URIs, because a plugin frame has
@@ -6,53 +6,24 @@
 import { build } from 'esbuild'
 import { readFileSync, writeFileSync } from 'node:fs'
 
-await build({
-  entryPoints: ['src/render.ts'],
-  outfile: 'editor/vendor/render.js',
-  bundle: true,
-  format: 'esm',
-  target: 'es2022',
-  minify: true,
-  legalComments: 'none',
-  logLevel: 'info'
-})
-
-// Mermaid is large, so it is its own file and the editor loads it only for a document that has a
-// ```mermaid block.
-await build({
-  entryPoints: ['src/mermaid.ts'],
-  outfile: 'editor/vendor/mermaid.js',
-  bundle: true,
-  format: 'esm',
-  target: 'es2022',
-  minify: true,
-  legalComments: 'none',
-  logLevel: 'info'
-})
-
-// The Live editor (CodeMirror), loaded only by the Live view.
-await build({
-  entryPoints: ['src/live.ts'],
-  outfile: 'editor/vendor/live.js',
-  bundle: true,
-  format: 'esm',
-  target: 'es2022',
-  minify: true,
-  legalComments: 'none',
-  logLevel: 'info'
-})
-
-// The document merge uses jsdiff; the frame loads this bundle without node_modules.
-await build({
-  entryPoints: ['src/sync.ts'],
-  outfile: 'editor/vendor/sync.js',
-  bundle: true,
-  format: 'esm',
-  target: 'es2022',
-  minify: true,
-  legalComments: 'none',
-  logLevel: 'info'
-})
+const bundles = [
+  ['src/render.ts', 'editor/vendor/render.js'],
+  ['src/live.ts', 'editor/vendor/live.js'], // the block editor (CodeMirror)
+  ['src/sync.ts', 'editor/vendor/sync.js'], // merging and comparing texts (jsdiff)
+  ['src/mermaid.ts', 'editor/vendor/mermaid.js']
+]
+for (const [entry, outfile] of bundles) {
+  await build({
+    entryPoints: [entry],
+    outfile,
+    bundle: true,
+    format: 'esm',
+    target: 'es2022',
+    minify: true,
+    legalComments: 'none',
+    logLevel: 'info'
+  })
+}
 
 await build({
   entryPoints: ['src/worker/main.ts'],

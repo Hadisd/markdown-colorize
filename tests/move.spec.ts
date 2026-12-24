@@ -56,3 +56,12 @@ test('refuses a move that would change how the text around it reads', () => {
   assert.equal(fits(move(rules, 1, 0)!), false) // a rule at the very top would open front matter
   assert.equal(fits(move('One\n\n- a\n\nTwo\n\n- b\n', 2, 9)!), true)
 })
+
+test('two lists side by side join, which a step with the keyboard avoids', () => {
+  const moved = move('- a\n\nText\n\n- b\n', 2, 1)! // - b goes right below - a
+  const { blocks } = renderBlocks(moved.text)
+  assert.equal(standsAlone(moved.text, blocks, moved), true)
+  assert.equal(standsAlone(moved.text, blocks, moved, true), false)
+  const clear = move('- a\n\nText\n\nMore\n', 2, 1)!
+  assert.equal(standsAlone(clear.text, renderBlocks(clear.text).blocks, clear, true), true)
+})

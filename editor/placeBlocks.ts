@@ -1,6 +1,7 @@
 // Puts a freshly rendered page on screen without rebuilding what did not change. A redraw (after
 // an undo, a heading edit, or a write from another tool) usually changes a few blocks; the others
 // keep their elements, and with them their loaded images, drawn diagrams and layout.
+import { blocksOf, insertBlock, replaceBlocks, setSpan, tidyParts } from './blocks'
 
 type Drawn = { from: number; to: number; html: string }
 
@@ -25,7 +26,19 @@ export function longestRising(list: number[]): number[] {
   return run.reverse()
 }
 
-export function createBlockPlacer(docEl: HTMLElement, blockHtml: (b: Drawn) => string) {
+/** The element for a block. Its HTML is parsed inside it, on its own: a stray </div> or a <div> never
+ *  closed in the file's raw HTML then ends with the block, instead of cutting it short or taking the
+ *  blocks after it in. */
+export function blockElement(b: Drawn): HTMLElement {
+  const el = document.createElement('div')
+  el.className = 'blk'
+  el.tabIndex = -1
+  setSpan(el, b.from, b.to)
+  el.innerHTML = b.html
+  return el
+}
+
+export function createBlockPlacer(docEl: HTMLElement) {
   // The HTML each block on the page was drawn from, while the block still shows it (images and
   // diagrams filled in count as showing it).
   const drawnFrom = new WeakMap<Element, string>()
@@ -36,10 +49,13 @@ export function createBlockPlacer(docEl: HTMLElement, blockHtml: (b: Drawn) => s
       if (blk) drawnFrom.delete(blk)
     },
 
-    /** Shows `blocks`, keeping each element already showing the same HTML and parsing HTML only for the rest. */
-    place(blocks: Drawn[]): void {
+    /** Shows `blocks`, keeping each element already showing the same HTML and making only the rest.
+     *  `held` is an element being typed in, shown as block `at`: it is never moved, so it keeps the focus.
+     *  True when nothing was kept: the page is new. */
+    place(blocks: Drawn[], held?: { at: number; el: HTMLElement }): boolean {
+      const shown = blocksOf(docEl)
       const pool = new Map<string, Element[]>()
-      for (const child of docEl.children) {
+      for (const child of shown) {
         const html = drawnFrom.get(child)
         if (html !== undefined) {
           const list = pool.get(html)
@@ -47,41 +63,39 @@ export function createBlockPlacer(docEl: HTMLElement, blockHtml: (b: Drawn) => s
           else pool.set(html, [child])
         }
       }
-      const kept = blocks.map((b) => pool.get(b.html)?.shift())
-      if (!kept.some((k) => k)) {
-        docEl.innerHTML = blocks.map(blockHtml).join('')
-        Array.from(docEl.children).forEach((child, i) => drawnFrom.set(child, blocks[i].html))
-        return
-      }
-      // One parse for all the new blocks, then each goes in its place.
-      const template = document.createElement('template')
-      template.innerHTML = blocks.map((b, i) => (kept[i] ? '' : blockHtml(b))).join('')
-      const made = Array.from(template.content.children)
-      let next = 0
+      const kept = blocks.map((b, i) => (i === held?.at ? held.el : pool.get(b.html)?.shift()))
       const nodes = blocks.map((b, i) => {
-        const node = kept[i] ?? made[next++]
-        if (kept[i]) {
-          const el = node as HTMLElement
-          el.dataset.from = String(b.from)
-          el.dataset.to = String(b.to)
-        } else {
-          drawnFrom.set(node, b.html)
+        const same = kept[i]
+        if (same) {
+          setSpan(same, b.from, b.to)
+          return same
         }
-        return node
+        const made = blockElement(b)
+        drawnFrom.set(made, b.html)
+        return made
       })
+      if (!kept.some((k) => k)) {
+        replaceBlocks(docEl, nodes)
+        return true
+      }
       // Taking a block out and putting it back costs a layout, so only those that must move do.
-      const wasAt = new Map(Array.from(docEl.children, (child, i) => [child, i]))
-      const stay = new Set(longestRising(nodes.map((n) => wasAt.get(n) ?? -1)).map((i) => nodes[i]))
+      const wasAt = new Map<Element, number>(shown.map((child, i) => [child, i]))
+      const heldAt = held && wasAt.get(held.el)
+      const places = nodes.map((n, i) => {
+        const at = wasAt.get(n) ?? -1
+        // A block that crossed the held one moves around it.
+        return held && heldAt !== undefined && i !== held.at && at < heldAt !== i < held.at ? -1 : at
+      })
+      const stay = new Set(longestRising(places).map((i) => nodes[i]))
       const wanted = new Set(nodes)
-      for (const child of wasAt.keys()) if (!wanted.has(child)) child.remove()
+      for (const child of shown) if (!wanted.has(child)) child.remove()
       let after: Element | null = null
       for (let i = nodes.length - 1; i >= 0; i--) {
-        if (!stay.has(nodes[i])) docEl.insertBefore(nodes[i], after)
+        if (!stay.has(nodes[i])) insertBlock(docEl, nodes[i], after)
         after = nodes[i]
       }
-      for (const child of Array.from(docEl.childNodes)) {
-        if (child.nodeType !== Node.ELEMENT_NODE) child.remove() // text left between blocks by an earlier innerHTML
-      }
+      tidyParts(docEl, held?.el)
+      return false
     }
   }
 }

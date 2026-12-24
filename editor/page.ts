@@ -1,0 +1,162 @@
+// Draws the file: its blocks, and what is worked out from the whole of it (the outline, the word
+// count and the link definitions).
+import KATEX_CSS from './vendor/katex-css.js'
+import { ANCHOR_PREFIX, renderBlocks, type Block, type BlockRender, type RenderOptions } from './vendor/render.js'
+import { blocksOf, setSpan } from './blocks'
+import { renderDiagrams } from './diagrams'
+import { el } from './dom'
+import { showImages } from './images'
+import { layOutLater } from './layOutLater'
+import { createBlockPlacer } from './placeBlocks'
+
+const EMPTY = '<div class="part"><div class="blk blk-empty" tabindex="0"><p class="empty">This file is empty. Click to start writing.</p></div></div>'
+const NOTHING: BlockRender = { blocks: [], toc: [], words: 0, definitions: '' }
+const MESSAGE_MS = 4000
+const WORDS_PER_MINUTE = 220
+
+export function mountPage(o: {
+  mdx: boolean
+  scroll: HTMLElement
+  docEl: HTMLElement
+  /** Where the word count and short messages are shown. */
+  info: HTMLElement
+  images: Parameters<typeof showImages>[1]
+  showOutline: (toc: BlockRender['toc']) => void
+  /** Blocks came or went: folds them again. */
+  refreshFolds: () => void
+  refreshFind: () => void
+}) {
+  const { mdx, scroll, docEl, info, images } = o
+  // The file's link reference definitions ([id]: url), for a block drawn again on its own.
+  let definitions = ''
+  // Blocks already on the page are kept by a redraw when their HTML is the same (see placeBlocks).
+  const placer = createBlockPlacer(docEl)
+
+  /** The text that the outline, the word count and the definitions are of. */
+  let metaText: string | null = null
+  let shownToc = ''
+  const showOutline = (toc: BlockRender['toc']): void => {
+    // Most edits leave the headings as they were: keep the links (a long outline has many).
+    const key = toc.map((h) => `${h.depth}\u0001${h.id}\u0001${h.text}`).join('\u0002')
+    if (key === shownToc) {
+      return
+    }
+    shownToc = key
+    o.showOutline(toc)
+  }
+  let shownWords = 0
+  const showWords = (words: number): void => {
+    if (shownWords === words) return
+    shownWords = words
+    info.textContent = words === 0 ? '' : `${words.toLocaleString()} words · ${Math.max(1, Math.round(words / WORDS_PER_MINUTE))} min read`
+  }
+  let sayTimer: ReturnType<typeof setTimeout> | undefined
+  /** A short message in place of the word count. */
+  const say = (message: string): void => {
+    clearTimeout(sayTimer)
+    info.textContent = message
+    sayTimer = setTimeout(() => {
+      const words = shownWords
+      shownWords = -1
+      showWords(words)
+    }, MESSAGE_MS)
+  }
+
+  /** Tab reaches the page through one block. */
+  const ensureTabStop = (): void => {
+    if (!docEl.querySelector('.blk[tabindex="0"]')) {
+      docEl.querySelector<HTMLElement>('.blk:not(.fold-hidden)')?.setAttribute('tabindex', '0')
+    }
+  }
+  const showEmpty = (): void => {
+    docEl.innerHTML = EMPTY
+    setSpan(blocksOf(docEl)[0], 0, 0)
+  }
+  // KaTeX's styles hold its fonts, which take a while to read: added with the first formula, before the page's
+  // own styles, which change some of them.
+  let mathStyle: HTMLElement | null = null
+  const render = (text: string, options: RenderOptions = {}): BlockRender => {
+    const drawn = renderBlocks(text, { mdx, ...options })
+    if (!mathStyle && drawn.blocks.some((b) => b.html.includes('class="katex'))) {
+      mathStyle = el('style', {}, KATEX_CSS)
+      document.head.prepend(mathStyle)
+    }
+    return drawn
+  }
+
+  return {
+    say,
+    showWords,
+    /** The whole file, for `draw`. */
+    renderPage: (text: string): BlockRender => render(text),
+    /** Code that changes a block's content in place says so first, so it is drawn again and not reused. */
+    changedInPlace: placer.changedInPlace,
+
+    /** Draws a piece of the file on its own, with the file's link definitions. */
+    renderPart: (text: string): Block[] => render(text, { definitions }).blocks,
+
+    /** Shows the whole page; `rendered` is `text` already rendered, if it is, and `held` the block
+     *  being typed in, which stays as it is. */
+    draw(text: string, rendered?: BlockRender, held?: { at: number; el: HTMLElement }): void {
+      const keep = scroll.scrollTop
+      let page = NOTHING
+      if (text.trim() === '') {
+        showEmpty()
+      } else {
+        try {
+          page = rendered ?? render(text)
+        } catch {
+          // Extremely nested input can overflow the parser; show a note instead of a blank page.
+        }
+        if (page === NOTHING) docEl.replaceChildren(el('p', { class: 'empty' }, 'This file is too complex to draw here. Open the Source view.'))
+        else if (placer.place(page.blocks, held) && keep === 0) layOutLater(docEl) // raw HTML in it is already cleaned
+      }
+      o.refreshFolds() // before the scroll position is put back: folded sections take no room
+      definitions = page.definitions
+      showOutline(page.toc)
+      showWords(page.words)
+      metaText = rendered ? null : text // `rendered` may be put together from two texts
+      ensureTabStop()
+      scroll.scrollTop = keep
+      void renderDiagrams(docEl)
+      showImages(docEl, images, true) // kept blocks' images are checked again too
+      o.refreshFind()
+    },
+
+    /** Some blocks were drawn again: fills in their diagrams and images. */
+    partsDrawn(): void {
+      if (blocksOf(docEl).length === 0) showEmpty()
+      o.refreshFolds()
+      void renderDiagrams(docEl)
+      showImages(docEl, images)
+      o.refreshFind()
+      ensureTabStop()
+    },
+
+    /** The outline, word count, link definitions and source ranges from the whole file. */
+    refreshMeta(text: string): (BlockRender & { definitionsChanged: boolean }) | null {
+      try {
+        const page = renderBlocks(text, { mdx, metaOnly: true })
+        showOutline(page.toc)
+        showWords(page.words)
+        const definitionsChanged = page.definitions !== definitions
+        definitions = page.definitions
+        metaText = text
+        return { ...page, definitionsChanged }
+      } catch {
+        return null
+      }
+    },
+
+    /** Brings the outline, the word count and the link definitions up to `text`; true when definitions changed. */
+    catchUp(text: string): boolean {
+      return text !== metaText && (this.refreshMeta(text)?.definitionsChanged ?? false)
+    },
+
+    /** Whether the headings on the page have the ids the whole file gives them. */
+    headingIdsMatch(toc: BlockRender['toc']): boolean {
+      const shown = docEl.querySelectorAll(':is(h1, h2, h3, h4, h5, h6) > a.anchor')
+      return shown.length === toc.length && toc.every((h, i) => shown[i].parentElement?.id === ANCHOR_PREFIX + h.id)
+    }
+  }
+}

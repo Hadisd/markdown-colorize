@@ -4,7 +4,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EditorState } from '@codemirror/state'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { buildDecorations, colorField, htmlToRanges, refreshCodeColors, tableCells } from '../src/live.ts'
+import { buildDecorations, colorField, htmlToRanges, refreshCodeColors } from '../src/live/colors.ts'
+import { continueOrLeave, tableCells } from '../src/live/commands.ts'
 
 const options = {
   highlight: (code: string, lang: string) =>
@@ -146,4 +147,21 @@ test('a footnote mark is not styled as a link', () => {
   assert.ok(!has(f, (x) => x.cls === 'cm-link' && x.from === 3), 'no link style on [^1]')
   assert.ok(has(f, (x) => x.cls === 'cm-fnref' && x.from === 3 && x.to === 7))
   assert.ok(has(f, (x) => x.cls === 'cm-link' && x.from === doc.indexOf('[plain]')), 'ordinary brackets unchanged')
+})
+
+test('Enter continues a list, and on an empty item ends it', () => {
+  const enter = (doc: string): string => {
+    let state = EditorState.create({ doc, selection: { anchor: doc.length }, extensions: [markdown({ base: markdownLanguage })] })
+    assert.ok(continueOrLeave({ state, dispatch: (tr) => { state = tr.state } }), doc)
+    const { head } = state.selection.main
+    return state.sliceDoc(0, head) + '|' + state.sliceDoc(head)
+  }
+  assert.equal(enter('- a'), '- a\n- |')
+  assert.equal(enter('- a\n- '), '- a\n\n|')
+  assert.equal(enter('- a\n- b\n- '), '- a\n- b\n\n|')
+  assert.equal(enter('1. a\n2. '), '1. a\n\n|')
+  assert.equal(enter('- [ ] a\n- [ ] '), '- [ ] a\n\n|')
+  assert.equal(enter('- a\n  - b\n  - '), '- a\n  - b\n- |') // out one level first
+  assert.equal(enter('> - a\n> - '), '> - a\n>\n> |')
+  assert.equal(enter('- a\n\n- '), '- a\n\n|')
 })

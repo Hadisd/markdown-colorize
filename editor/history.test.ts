@@ -52,3 +52,18 @@ test('undo works after a change elsewhere in the file', () => {
   // an unrelated edit made later, before the step's location is not touched
   assert.equal(h.undo('alpha\nBETA')?.text, 'alpha\nbeta')
 })
+
+test('steps move with a change another tool made, and only the ones it touched are dropped', () => {
+  const h = new PageHistory()
+  h.record('one\ntwo\nthree', 'ONE\ntwo\nthree')
+  h.record('ONE\ntwo\nthree', 'ONE\ntwo\nthree!!')
+  h.record('ONE\ntwo\nthree!!', 'ONE\nTW\nthree!!')
+  assert.equal(h.undo('ONE\nTW\nthree!!')?.text, 'ONE\ntwo\nthree!!')
+  h.rebase([{ from: 0, to: 0, insert: 'new\n' }, { from: 7, to: 7, insert: '\nmid' }]) // 'new', 'mid'
+  const now = 'new\nONE\ntwo\nmid\nthree!!'
+  assert.equal(h.redo(now)?.text, 'new\nONE\nTW\nmid\nthree!!')
+  assert.equal(h.undo('new\nONE\nTW\nmid\nthree!!')?.text, now)
+  assert.equal(h.undo(now)?.text, 'new\nONE\ntwo\nmid\nthree')
+  h.rebase([{ from: 5, to: 6, insert: 'x' }]) // inside ONE
+  assert.equal(h.canUndo, false)
+})

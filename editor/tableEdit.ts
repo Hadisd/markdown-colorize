@@ -3,9 +3,23 @@
 // row), the up and down arrows move between rows, Enter or Esc leaves. A right-click (or Shift+F10)
 // opens a menu to add or delete rows and columns, or to edit the whole table as Markdown. Everything
 // between entering a table and leaving it is one undo step.
+import { setSpan, shiftBlocksAfter, spanOf } from './blocks'
+import { openMenu, type Menu } from './menu'
 import { addColumn, addRow, cellText, deleteColumn, deleteRow, parseTable, serializeTable, setCell, type Table } from './table'
 
-type Session = { blk: HTMLElement; table: Table; from: number; length: number; before: string; row: number; col: number; cell: HTMLElement | null }
+type Session = {
+  blk: HTMLElement
+  table: Table
+  from: number
+  length: number
+  before: string
+  row: number
+  col: number
+  /** The cell being typed in; the rest of the table is as the page shows it. */
+  cell: HTMLElement | null
+  /** Rows or columns came or went since the table was drawn. */
+  reshaped: boolean
+}
 
 type TableEditing = {
   /** Starts editing `cell`; false when its table cannot be edited in place (the caller edits the block). */
@@ -16,8 +30,14 @@ type TableEditing = {
   finish(): void
   /** Forgets the session without writing (the file changed somewhere else and the page was redrawn). */
   drop(): void
+  /** The table being edited, where it is in the text now, and that text as it was before the session. */
+  open(): { blk: HTMLElement; from: number; to: number; before: string } | null
+  /** Another tool changed text outside the table: it now starts at `from`, in a file that was `before`. */
+  movedTo(from: number, before: string): void
   /** A table is being edited. */
   busy(): boolean
+  /** The cell being typed in. */
+  cell(): HTMLElement | null
   /** The block's current source range, including any table edit still in progress. */
   sourceRange(blk: HTMLElement): { from: number; to: number }
 }
@@ -34,7 +54,7 @@ export function mountTableEditing(o: {
   record: (before: string, after: string) => void
   /** The HTML of a block of Markdown. */
   render: (markdown: string) => string
-  /** After a table was drawn again: images, the outline, find. */
+  /** After a table or a cell was drawn again, and when a table is left: images, the outline, find. */
   rendered: () => void
   /** Edit the whole block as Markdown. */
   editMarkdown: (blk: HTMLElement) => void
@@ -43,7 +63,7 @@ export function mountTableEditing(o: {
 }): TableEditing {
   let s: Session | null = null
   let redrawing = false
-  let openMenu: HTMLElement | null = null
+  let menu: Menu | null = null
 
   const tableOf = (blk: HTMLElement): HTMLTableElement | null => {
     const tables = blk.querySelectorAll('table')
@@ -56,22 +76,20 @@ export function mountTableEditing(o: {
       return s
     }
     finish()
-    const from = Number(blk.dataset.from)
-    const to = Number(blk.dataset.to)
+    const { from, to } = spanOf(blk)
     const text = o.text()
     const dom = tableOf(blk)
     const table = from >= 0 && to <= text.length ? parseTable(text.slice(from, to)) : null
     if (!dom || !table || dom.rows.length !== table.rows.length || dom.rows[0].cells.length !== table.aligns.length) {
       return null
     }
-    s = { blk, table, from, length: to - from, before: text, row: 0, col: 0, cell: null }
+    s = { blk, table, from, length: to - from, before: text, row: 0, col: 0, cell: null, reshaped: false }
     return s
   }
 
   const position = (cell: HTMLElement): { row: number; col: number } | null => {
     const tr = cell.parentElement as HTMLTableRowElement | null
-    const table = tr?.closest('table')
-    return tr && table ? { row: Array.from(table.rows).indexOf(tr), col: (cell as HTMLTableCellElement).cellIndex } : null
+    return tr?.closest('table') ? { row: tr.rowIndex, col: (cell as HTMLTableCellElement).cellIndex } : null
   }
 
   /** Writes the table into the file, keeping the block's place in step. */
@@ -83,14 +101,34 @@ export function mountTableEditing(o: {
     s.length = markdown.length
   }
 
-  /** Draws the table again and puts the cursor in (row, col). */
+  /** The cell being edited as the page shows it: drawn in a table of just its row, not all the others again. */
+  const drawnCell = ({ table, row, col }: Session): HTMLElement | undefined => {
+    const holder = document.createElement('div')
+    const rows = row === 0 ? [table.rows[0]] : [table.rows[0], table.rows[row]]
+    holder.innerHTML = o.render(serializeTable({ ...table, rows }))
+    return tableOf(holder)?.rows[rows.length - 1]?.cells[col]
+  }
+
+  /** Shows the cell being edited, or all of a table that has other rows and columns now, as the page does. */
+  const redraw = (session: Session): void => {
+    const { cell, reshaped } = session
+    if (cell || reshaped) {
+      const fresh = reshaped ? undefined : drawnCell(session)
+      redrawing = true
+      if (cell && fresh) cell.replaceWith(fresh)
+      else session.blk.innerHTML = o.render(serializeTable(session.table))
+      redrawing = false
+      session.cell = null
+      session.reshaped = false
+    }
+    o.rendered()
+  }
+
+  /** Puts the cursor in (row, col). */
   const activate = (row: number, col: number): void => {
     if (!s) return
     const session = s
-    redrawing = true
-    session.blk.innerHTML = o.render(serializeTable(session.table))
-    redrawing = false
-    o.rendered()
+    redraw(session)
     const dom = tableOf(session.blk)
     const cell = dom?.rows[row]?.cells[col] as HTMLElement | undefined
     if (!cell) {
@@ -126,22 +164,14 @@ export function mountTableEditing(o: {
     s = null
     const after = o.text()
     o.record(session.before, after)
-    const markdown = after.slice(session.from, session.from + session.length)
     // Blocks after this one moved by however much the table grew or shrank.
-    const delta = session.from + session.length - Number(session.blk.dataset.to)
-    session.blk.dataset.to = String(session.from + session.length)
-    for (let next = session.blk.nextElementSibling as HTMLElement | null; next; next = next.nextElementSibling as HTMLElement | null) {
-      if (next.dataset.from !== undefined) {
-        next.dataset.from = String(Number(next.dataset.from) + delta)
-        next.dataset.to = String(Number(next.dataset.to) + delta)
-      }
-    }
+    const { from, to } = spanOf(session.blk)
+    const delta = session.from + session.length - to
+    setSpan(session.blk, from, session.from + session.length)
+    shiftBlocksAfter(session.blk, delta)
     if (session.blk.isConnected) {
       const hadFocus = session.blk.contains(document.activeElement)
-      redrawing = true
-      session.blk.innerHTML = o.render(markdown)
-      redrawing = false
-      o.rendered()
+      redraw(session)
       if (hadFocus) {
         session.blk.focus() // Enter and Esc keep you in the keyboard flow
       }
@@ -162,6 +192,7 @@ export function mountTableEditing(o: {
     if (row < 0) return
     if (row >= rows) {
       addRow(s.table, rows) // Tab in the last cell adds a row
+      s.reshaped = true
       store()
     }
     activate(row, col)
@@ -169,76 +200,55 @@ export function mountTableEditing(o: {
 
   // ---- the menu ----
   function closeMenu(): void {
-    const menu = openMenu
-    openMenu = null // first, so the focus leaving the removed menu is not taken for leaving the table
-    menu?.remove()
+    menu?.close()
+    menu = null
   }
 
   const showMenu = (row: number, col: number, x: number, y: number): void => {
     closeMenu()
     if (!s) return
     const session = s
-    const cols = session.table.aligns.length
-    const menu = document.createElement('div')
-    menu.className = 'table-menu'
-    menu.setAttribute('role', 'menu')
-    const act = (label: string, run: () => void, disabled = false): void => {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.setAttribute('role', 'menuitem')
-      b.textContent = label
-      b.disabled = disabled
-      b.addEventListener('mousedown', (e) => e.preventDefault())
-      b.addEventListener('click', () => {
-        closeMenu()
-        if (s === session) run()
-      })
-      menu.append(b)
-    }
-    const change = (edit: () => void): (() => void) => () => {
-      edit()
-      store()
-      finish()
-    }
-    if (row > 0) {
-      act('Add row above', change(() => addRow(session.table, row)))
-    }
-    act('Add row below', change(() => addRow(session.table, row + 1)))
-    act('Delete row', change(() => deleteRow(session.table, row)), row === 0)
-    act('Add column left', change(() => addColumn(session.table, col)))
-    act('Add column right', change(() => addColumn(session.table, col + 1)))
-    act('Delete column', change(() => deleteColumn(session.table, col)), cols <= 1)
-    act('Edit as Markdown', () => {
-      const blk = session.blk
-      finish()
-      o.editMarkdown(blk)
+    const { table, blk } = session
+    /** An item that changes the table, which is then written and left. */
+    const change = (label: string, edit: () => void, disabled = false) => ({
+      label,
+      disabled,
+      run: () => {
+        if (s !== session) return
+        edit()
+        session.reshaped = true
+        store()
+        finish()
+      }
     })
-    menu.addEventListener('keydown', (e) => {
-      const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
-      const at = items.indexOf(document.activeElement as HTMLButtonElement)
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        closeMenu()
+    menu = openMenu({
+      label: 'Rows and columns',
+      items: [
+        ...(row > 0 ? [change('Add row above', () => addRow(table, row))] : []),
+        change('Add row below', () => addRow(table, row + 1)),
+        change('Delete row', () => deleteRow(table, row), row === 0),
+        change('Add column left', () => addColumn(table, col)),
+        change('Add column right', () => addColumn(table, col + 1)),
+        change('Delete column', () => deleteColumn(table, col), table.aligns.length <= 1),
+        {
+          label: 'Edit as Markdown',
+          run: () => {
+            if (s !== session) return
+            finish()
+            o.editMarkdown(blk)
+          }
+        }
+      ],
+      at: () => ({ x, y }),
+      cancelled: () => {
         if (session.cell?.isConnected) session.cell.focus()
         else finish()
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault()
-        items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
+      },
+      left: (to) => {
+        if (!(to && blk.contains(to))) finish()
       }
     })
-    menu.addEventListener('focusout', (e) => {
-      const to = e.relatedTarget as Node | null
-      if (openMenu === menu && !(to && menu.contains(to))) {
-        closeMenu()
-        if (!(to && session.blk.contains(to))) finish()
-      }
-    })
-    document.body.append(menu)
-    const box = menu.getBoundingClientRect()
-    menu.style.left = `${Math.max(4, Math.min(x, innerWidth - box.width - 4))}px`
-    menu.style.top = `${Math.max(4, Math.min(y, innerHeight - box.height - 4))}px`
-    openMenu = menu
-    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+    menu.focus()
   }
 
   // ---- keys and focus inside an editing cell ----
@@ -287,7 +297,7 @@ export function mountTableEditing(o: {
     if (!s || redrawing || !s.blk.contains(e.target as Node)) return
     const to = e.relatedTarget as Node | null
     // Moving to another cell of this table, or to the menu, is not leaving it; nor is leaving the window.
-    if ((to && (s.blk.contains(to) || openMenu?.contains(to))) || (to === null && !document.hasFocus())) return
+    if ((to && (s.blk.contains(to) || menu?.node.contains(to))) || (to === null && !document.hasFocus())) return
     const session = s
     o.whenReleased(() => {
       if (s === session) finish()
@@ -313,12 +323,16 @@ export function mountTableEditing(o: {
       return true
     },
     finish,
+    open: () => s && { blk: s.blk, from: s.from, to: s.from + s.length, before: s.before },
+    movedTo(from, before) {
+      if (s) Object.assign(s, { from, before })
+    },
     busy: () => s !== null,
+    cell: () => s?.cell ?? null,
     sourceRange(blk) {
-      const from = Number(blk.dataset.from)
-      const to = Number(blk.dataset.to)
+      const { from, to } = spanOf(blk)
       if (!s) return { from, to }
-      const oldEnd = Number(s.blk.dataset.to)
+      const oldEnd = spanOf(s.blk).to
       const newEnd = s.from + s.length
       if (s.blk === blk) return { from, to: newEnd }
       const delta = from >= oldEnd ? newEnd - oldEnd : 0

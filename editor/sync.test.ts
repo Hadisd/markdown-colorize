@@ -1,5 +1,5 @@
 import { assert, mockEditorHost, test } from 'orca/testing'
-import { mergeText, start } from './sync'
+import { changesBetween, lineEnding, mergeText, start } from './sync'
 
 test('shows the file and follows a write made outside the editor', async () => {
   const host = mockEditorHost({ text: '# one' })
@@ -90,4 +90,25 @@ test('merge: large conflicting rewrites retain both versions as a visible confli
   const mine = base.slice(0, 2500) + '!' + base.slice(2500)
   assert.equal(mergeText(base, outside, mine), `<<<<<<< Colorized\n${mine}\n=======\n${outside}\n>>>>>>> On disk\n`)
   assert.equal(mergeText(base, outside, base + '!'), outside + '!')
+})
+
+test('line endings follow the file as it is now', () => {
+  assert.equal(lineEnding('a\r\nb', '\n'), '\r\n')
+  assert.equal(lineEnding('a\nb', '\r\n'), '\n')
+  assert.equal(lineEnding('a', '\r\n'), '\r\n')
+})
+
+test('changes between two texts are found line by line and put back together', () => {
+  assert.deepEqual(changesBetween('a\nmine\nb', 'A\nmine\nb\nc'), [{ from: 0, to: 1, insert: 'A' }, { from: 8, to: 8, insert: '\nc' }])
+  assert.deepEqual(changesBetween('same', 'same'), [])
+  // Random texts of a few repeated lines: applying the changes always gives the new text.
+  let seed = 7
+  const pick = (n: number): number => (seed = (seed * 16807) % 2147483647) % n
+  const text = (): string => Array.from({ length: pick(9) }, () => ['', 'x', 'xy', '- x', '🌊'][pick(5)]).join('\n')
+  for (let i = 0; i < 3000; i++) {
+    const [a, b] = [text(), text()]
+    let out = a
+    for (const e of changesBetween(a, b).reverse()) out = out.slice(0, e.from) + e.insert + out.slice(e.to)
+    assert.equal(out, b)
+  }
 })

@@ -1,7 +1,7 @@
 // Markdown Colorize worker, built from src/worker by tools/build.mjs. Do not edit.
 
 // src/worker/main.ts
-import path3 from "node:path";
+import path4 from "node:path";
 
 // src/worker/files.ts
 import { readdir } from "node:fs/promises";
@@ -74,6 +74,7 @@ var TYPES = {
   ".webp": "image/webp"
 };
 var imageMime = (file) => TYPES[path2.extname(file).toLowerCase()] ?? null;
+var imageEtag = (mtimeMs, size) => `${mtimeMs}-${size}`;
 var isRemote = (src) => /^https?:\/\//i.test(src.trim().replace(/^</, ""));
 function parsePath(src) {
   const s = src.trim().replace(/^<|>$/g, "");
@@ -414,6 +415,129 @@ function createRemoteCache({
   };
 }
 
+// src/worker/save.ts
+import { lstat, mkdir, open as open2, readFile as readFile2, realpath as realpath2, rm, stat as stat3 } from "node:fs/promises";
+import path3 from "node:path";
+var MAX_SAVED_BYTES = 16 * 1024 * 1024;
+var MAX_UPLOADS = 4;
+var FOLDERS = ["images", "img", "assets"];
+var MAX_NAMES = 1e3;
+var failed = (reason) => ({ status: "failed", reason });
+var inGit = (file) => file.split(/[\\/]/).some((part) => part.toLowerCase() === ".git");
+function safeName(name) {
+  const file = name.normalize("NFC").split(/[\\/]/).pop() ?? "";
+  const ext = path3.extname(file).toLowerCase();
+  if (!imageMime(file)) {
+    return null;
+  }
+  const base = file.slice(0, -ext.length).replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-").replace(/^[.-]+|[.-]+$/g, "");
+  return { base: Array.from(base).slice(0, 60).join("") || "image", ext };
+}
+async function usable(dir, roots) {
+  const info = await stat3(dir).catch(() => null);
+  const real = info?.isDirectory() ? await realpath2(dir).catch(() => null) : null;
+  if (!real || inGit(dir) || inGit(real) || !roots.some((r) => isInside(dir, r))) {
+    return null;
+  }
+  const realRoots = await Promise.all(roots.map((r) => realpath2(r).catch(() => r)));
+  return realRoots.some((r) => isInside(real, r)) ? dir : null;
+}
+async function folderFor(home, wanted, roots) {
+  if (!await usable(home, roots)) {
+    return null;
+  }
+  for (const name of [...wanted === null ? [] : [wanted], ...FOLDERS]) {
+    const dir2 = await usable(path3.resolve(home, name), roots);
+    if (dir2) {
+      return dir2;
+    }
+  }
+  const dir = path3.join(home, FOLDERS[0]);
+  await mkdir(dir, { recursive: true });
+  return usable(dir, roots);
+}
+async function writeNew(dir, { base, ext }, bytes) {
+  for (let n = 0; n < MAX_NAMES; n++) {
+    const file = path3.join(dir, `${base}${n ? `-${n}` : ""}${ext}`);
+    let handle;
+    try {
+      handle = await open2(file, "wx");
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const info = await lstat(file).catch(() => null);
+      if (info?.isFile() && info.size === bytes.length && (await readFile2(file)).equals(bytes)) {
+        return file;
+      }
+      continue;
+    }
+    try {
+      await handle.writeFile(bytes);
+      await handle.close();
+      return file;
+    } catch (error) {
+      await handle.close().catch(() => {
+      });
+      await rm(file, { force: true });
+      throw error;
+    }
+  }
+  return null;
+}
+function createImageSaver() {
+  const uploads = /* @__PURE__ */ new Map();
+  return async function save(args, place) {
+    const { id, name, data, offset, size, dir } = args;
+    if (typeof id !== "string" || !Number.isInteger(size) || size <= 0 || size > MAX_SAVED_BYTES) {
+      return failed("image");
+    }
+    if (typeof data === "string") {
+      const part = Buffer.from(data, "base64");
+      if (!Number.isInteger(offset) || offset < 0 || part.length === 0 || offset + part.length > size) {
+        return failed("write");
+      }
+      let parts2 = uploads.get(id);
+      if (!parts2) {
+        if (uploads.size >= MAX_UPLOADS) uploads.delete(uploads.keys().next().value);
+        uploads.set(id, parts2 = /* @__PURE__ */ new Map());
+      }
+      parts2.set(offset, part);
+      return { status: "more" };
+    }
+    const parts = [...uploads.get(id) ?? []].sort(([a], [b]) => a - b);
+    uploads.delete(id);
+    const safe = typeof name === "string" ? safeName(name) : null;
+    if (!safe) {
+      return failed("image");
+    }
+    let received = 0;
+    for (const [at, part] of parts) {
+      if (at !== received) break;
+      received += part.length;
+    }
+    if (received !== size) {
+      return failed("write");
+    }
+    const there = await Promise.all(place.files.map((f) => stat3(f).then((s) => s.isFile(), () => false)));
+    const homes = [...new Set(place.files.filter((_, i) => there[i]).map((f) => path3.dirname(f)))];
+    if (homes.length !== 1) {
+      return failed(homes.length === 0 ? "unknown" : "copies");
+    }
+    try {
+      const folder = await folderFor(homes[0], typeof dir === "string" && dir.length <= 1024 && !path3.isAbsolute(dir) ? dir : null, place.roots);
+      const file = folder && await writeNew(folder, safe, Buffer.concat(parts.map(([, part]) => part)));
+      if (!file) {
+        return failed("write");
+      }
+      const src = path3.relative(homes[0], file).split(path3.sep).map(encodeSegment).join("/");
+      const { mtimeMs, size: written } = await stat3(file);
+      return { status: "saved", src, etag: imageEtag(mtimeMs, written) };
+    } catch {
+      return failed("write");
+    }
+  };
+}
+var encodeSegment = (segment) => segment.replace(/[^\p{L}\p{M}\p{N}._~@+-]/gu, (c) => /[()]/.test(c) ? `%${c.charCodeAt(0).toString(16)}` : encodeURIComponent(c));
+
 // src/worker/main.ts
 var MAX_OTHER_WORKSPACES = 8;
 var MISSING = { status: "missing" };
@@ -425,21 +549,21 @@ function createImageService(deps) {
     if (!workspaces || now() - workspaces.at >= workspaceTtlMs) {
       const value = host.call("workspace.list").then(
         (r) => (r?.workspaces ?? []).filter(
-          (w) => (w.hostId === "local" || w.hostId == null) && typeof w.path === "string" && path3.isAbsolute(w.path)
+          (w) => (w.hostId === "local" || w.hostId == null) && typeof w.path === "string" && path4.isAbsolute(w.path)
         )
       ).catch(() => []);
       workspaces = { at: now(), value };
     }
     return workspaces.value;
   };
-  const rootsOf = (list) => [...new Set(list.map((w) => path3.resolve(w.path)))];
+  const rootsOf = (list) => [...new Set(list.map((w) => path4.resolve(w.path)))];
   const workspaceRoots = async () => {
     const [list, context] = await Promise.all([
       localWorkspaces(),
       host.call("workspace.readContext").then((c) => c, () => null)
     ]);
     const focused = list.find((w) => context?.workspaceId && w.id === context.workspaceId) ?? list.find((w) => context && w.name === context.displayName && (w.branch ?? "") === (context.branch ?? ""));
-    return { roots: rootsOf(list), focused: focused ? path3.resolve(focused.path) : null };
+    return { roots: rootsOf(list), focused: focused ? path4.resolve(focused.path) : null };
   };
   async function locate(input) {
     const { hash, length, bytes, lines } = record(input);
@@ -467,7 +591,7 @@ function createImageService(deps) {
       )
     };
   };
-  async function open2(input) {
+  async function open3(input) {
     const args = record(input);
     const href = typeof args.href === "string" ? args.href.trim() : "";
     if (!href || href.length > 4096) {
@@ -482,14 +606,14 @@ function createImageService(deps) {
     if (place.files.length === 1 && place.files[0] === file) {
       return { status: "same" };
     }
-    const within = list.filter((w) => w.id && isInside(file, path3.resolve(w.path))).sort((a, b) => Number(path3.resolve(b.path) === place.root) - Number(path3.resolve(a.path) === place.root) || b.path.length - a.path.length)[0];
+    const within = list.filter((w) => w.id && isInside(file, path4.resolve(w.path))).sort((a, b) => Number(path4.resolve(b.path) === place.root) - Number(path4.resolve(a.path) === place.root) || b.path.length - a.path.length)[0];
     if (!within) {
       return { status: "missing" };
     }
     try {
       await host.call("editor.open", {
         workspaceId: within.id,
-        path: path3.relative(path3.resolve(within.path), file).split(path3.sep).join("/")
+        path: path4.relative(path4.resolve(within.path), file).split(path4.sep).join("/")
       });
       return { status: "opened" };
     } catch {
@@ -521,9 +645,14 @@ function createImageService(deps) {
     if (!found || !mime || found.size > MAX_IMAGE_BYTES) {
       return MISSING;
     }
-    return answer({ etag: `${found.mtimeMs}-${found.size}`, mime, size: found.size, offset, known, read: () => readChunk(found.path, offset) });
+    return answer({ etag: imageEtag(found.mtimeMs, found.size), mime, size: found.size, offset, known, read: () => readChunk(found.path, offset) });
   }
-  return { locate, image, open: open2 };
+  const saver = createImageSaver();
+  async function saveImage(input) {
+    const args = record(input);
+    return saver(args, "data" in args ? { files: [], roots: [] } : placeOf(args, await localWorkspaces()));
+  }
+  return { locate, image, open: open3, saveImage };
 }
 async function answer(a) {
   if (a.offset === 0 && a.known === a.etag) {
@@ -551,6 +680,7 @@ function activate(orca) {
   orca.panels.handle("colorize.locate", (input) => service.locate(input));
   orca.panels.handle("colorize.image", (input) => service.image(input));
   orca.panels.handle("colorize.open", (input) => service.open(input));
+  orca.panels.handle("colorize.saveImage", (input) => service.saveImage(input));
 }
 export {
   createImageService,

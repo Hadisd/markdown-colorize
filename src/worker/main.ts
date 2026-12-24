@@ -8,14 +8,18 @@
 //      | { status: 'data', mime, size, etag, data (base64 of one chunk), done }
 //   colorize.open { href, files, root }
 //     -> { status: 'opened' | 'missing' | 'failed' }, or { status: 'same' } for the document itself
+//   colorize.saveImage { id, size, offset, data (base64 of one part) } for each part, in any order,
+//     -> { status: 'more' }, then { id, size, name, dir, files, root }
+//     -> { status: 'saved', src, etag } | { status: 'failed', reason } (see save.ts)
 //
 // Only workspaces on this machine are searched, and paths the frame sends back are checked
-// against them again before anything is read or opened. Bundled to worker.mjs by tools/build.mjs.
+// against them again before anything is read, written or opened. Bundled to worker.mjs by tools/build.mjs.
 import path from 'node:path'
 import { createFileIndex, isInside, isMarkdownPath, type ListFiles } from './files'
-import { CHUNK_BYTES, findLinkedFile, findLocalImage, imageMime, isRemote, MAX_IMAGE_BYTES, readChunk } from './local'
+import { CHUNK_BYTES, findLinkedFile, findLocalImage, imageEtag, imageMime, isRemote, MAX_IMAGE_BYTES, readChunk } from './local'
 import { locateDocument } from './locate'
 import { createRemoteCache, type RemoteImage } from './remote'
+import { createImageSaver, type SaveAnswer } from './save'
 
 // Other workspaces searched after the focused one, for a document opened from elsewhere.
 const MAX_OTHER_WORKSPACES = 8
@@ -166,10 +170,16 @@ export function createImageService(deps: {
     if (!found || !mime || found.size > MAX_IMAGE_BYTES) {
       return MISSING
     }
-    return answer({ etag: `${found.mtimeMs}-${found.size}`, mime, size: found.size, offset, known, read: () => readChunk(found.path, offset) })
+    return answer({ etag: imageEtag(found.mtimeMs, found.size), mime, size: found.size, offset, known, read: () => readChunk(found.path, offset) })
   }
 
-  return { locate, image, open }
+  const saver = createImageSaver()
+  async function saveImage(input: unknown): Promise<SaveAnswer> {
+    const args = record(input)
+    return saver(args, 'data' in args ? { files: [], roots: [] } : placeOf(args, await localWorkspaces()))
+  }
+
+  return { locate, image, open, saveImage }
 }
 
 async function answer(a: {
@@ -216,4 +226,5 @@ export default function activate(orca: Orca): void {
   orca.panels.handle('colorize.locate', (input) => service.locate(input))
   orca.panels.handle('colorize.image', (input) => service.image(input))
   orca.panels.handle('colorize.open', (input) => service.open(input))
+  orca.panels.handle('colorize.saveImage', (input) => service.saveImage(input))
 }

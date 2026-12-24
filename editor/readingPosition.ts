@@ -1,4 +1,7 @@
-import { fingerprintText, textSize } from './fingerprint'
+import { countBefore, shownBlocks, spanOf } from './blocks'
+import { fingerprintText } from './fingerprint'
+import { layOutAround } from './layOutLater'
+import type { Location } from './locate'
 
 export type ReadingPosition = { top: number; from: number; offset: number }
 type Store = { get(key: string): Promise<unknown>; set(key: string, value: ReadingPosition): Promise<unknown> }
@@ -21,15 +24,6 @@ export function positionKey(text: string, files: string[], root: string | null):
   return `reading-position:v1:${documentIdentity(text, files, root)}`
 }
 
-/** What `colorize.locate` answered, checked; a failed lookup is no file. */
-export function readLocation(result: unknown): { files: string[]; root: string | null } {
-  const r = result as { files?: unknown; root?: unknown } | null | undefined
-  return {
-    files: Array.isArray(r?.files) ? r.files.filter((f): f is string => typeof f === 'string') : [],
-    root: typeof r?.root === 'string' ? r.root : null
-  }
-}
-
 /** A frame can be destroyed on a tab switch. Save outside it, and restore a source block's
  * viewport offset rather than just pixels: images and Mermaid finish after the first draw. */
 export function trackReadingPosition(options: {
@@ -37,7 +31,7 @@ export function trackReadingPosition(options: {
   content: HTMLElement
   text: () => string
   store: Store
-  locate: (input: ReturnType<typeof fingerprintText> & ReturnType<typeof textSize>) => Promise<unknown>
+  locate: () => Promise<Location>
 }): { dispose(): void } {
   const { scroll, content, text, store, locate } = options
   let key: string | null = null
@@ -48,12 +42,11 @@ export function trackReadingPosition(options: {
   let timer: ReturnType<typeof setTimeout> | undefined
   const overflowAnchor = scroll.style.overflowAnchor
   let writing = Promise.resolve()
-  const blocks = (): HTMLElement[] => Array.from(content.querySelectorAll<HTMLElement>('.blk[data-from]:not(.fold-hidden)'))
   const capture = (): ReadingPosition => {
     const top = scroll.getBoundingClientRect().top
-    const list = blocks()
-    const block = list.find((b) => b.getBoundingClientRect().bottom > top) ?? list.at(-1)
-    return { top: scroll.scrollTop, from: Number(block?.dataset.from ?? 0), offset: block ? block.getBoundingClientRect().top - top : 0 }
+    const list = shownBlocks(content)
+    const block = list[countBefore(list, (b) => b.getBoundingClientRect().bottom > top)] ?? list.at(-1)
+    return { top: scroll.scrollTop, from: (block && spanOf(block).from) || 0, offset: block ? block.getBoundingClientRect().top - top : 0 }
   }
   const save = (): void => {
     clearTimeout(timer)
@@ -65,8 +58,8 @@ export function trackReadingPosition(options: {
   }
   const restore = (): void => {
     if (!restoring || !anchor || disposed || scroll.clientHeight === 0) return
-    const list = blocks()
-    const block = list.find((b) => Number(b.dataset.from) === anchor!.from)
+    const block = shownBlocks(content).find((b) => spanOf(b).from === anchor!.from)
+    if (block) layOutAround(block)
     const target = block
       ? scroll.scrollTop + block.getBoundingClientRect().top - scroll.getBoundingClientRect().top - anchor.offset
       : anchor.top
@@ -82,20 +75,18 @@ export function trackReadingPosition(options: {
     // Layout can clamp the scroll offset too. Only explicit input ends restoration;
     // otherwise an image near the bottom could cancel it before later images arrive.
     if (restoring) return
-    restoring = false
     interacted = true // also covers find/outline and other programmatic navigation
-    anchor = capture()
-    if (timer === undefined) save()
+    if (timer === undefined) flush()
     clearTimeout(timer)
-    timer = setTimeout(() => { timer = undefined; save() }, 150)
+    timer = setTimeout(() => { timer = undefined; flush() }, 150)
   }
   const onIntent = (): void => {
     interacted = true
     restoring = false
     scroll.style.overflowAnchor = overflowAnchor
   }
+  /** Saves where the page is now. Also run when the tab goes away, which can come before its last scroll event. */
   const flush = (): void => {
-    // A tab may disappear before the browser dispatches its last scroll event.
     if (!restoring && interacted && scroll.clientHeight > 0) anchor = capture()
     save()
   }
@@ -109,11 +100,8 @@ export function trackReadingPosition(options: {
 
   const initialText = text()
   void (async () => {
-    let files: string[] = []
-    let root: string | null = null
-    try {
-      ;({ files, root } = readLocation(await locate({ ...fingerprintText(initialText), ...textSize(initialText) })))
-    } catch { /* A worker failure still allows a text-keyed position. */ }
+    // A worker failure still allows a text-keyed position.
+    const { files, root } = await locate().catch((): Location => ({ files: [], root: null }))
     if (disposed) return
     key = positionKey(initialText, files, root)
     try {

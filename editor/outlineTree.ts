@@ -3,9 +3,9 @@
 // the page is folded with the chevrons beside its headings (fold.ts).
 import { foldLayout } from './fold'
 import { icon } from './icon'
+import { keepIds, type KeptAt } from './keptIds'
 
 type OutlineHeading = { depth: number; text: string; id: string }
-type Store = { get(key: string): Promise<unknown>; set(key: string, value: { ids: string[] }): Promise<unknown> }
 
 const CHEVRON = icon('<path d="M6 3.5 10.5 8 6 12.5"/>')
 
@@ -13,7 +13,7 @@ export function mountOutlineTree(
   nav: HTMLElement,
   options: {
     /** Where the collapsed entries of this document are kept between visits, once that is known. */
-    storage: Promise<{ store: Store; key: string } | null>
+    storage: KeptAt
   }
 ): {
   /** Shows these headings, keeping which entries are collapsed. */
@@ -22,25 +22,21 @@ export function mountOutlineTree(
    *  entry, the entry that holds it is marked instead. */
   mark(id: string): void
 } {
-  const collapsed = new Set<string>()
   let toc: OutlineHeading[] = []
   let rows: HTMLElement[] = []
   let current = ''
-  let saved: { store: Store; key: string } | null = null
-  let touched = false // collapsed or opened here before the saved state arrived: that does not override it
+  let marked: HTMLElement | null = null
 
   const mark = (id: string): void => {
     current = id
     let at = toc.findIndex((h) => h.id === id)
     while (at > 0 && rows[at].classList.contains('ohidden')) at--
-    rows.forEach((row, i) => {
-      const a = row.querySelector('a')
-      const on = i === at
-      if (on && a && !a.classList.contains('current')) {
-        a.scrollIntoView({ block: 'nearest' }) // keep the marked heading in view in a long outline
-      }
-      a?.classList.toggle('current', on)
-    })
+    const link = rows[at]?.querySelector('a') ?? null
+    if (link === marked) return
+    marked?.classList.remove('current')
+    marked = link
+    link?.scrollIntoView({ block: 'nearest' }) // keep the marked heading in view in a long outline
+    link?.classList.add('current')
   }
 
   const layout = (): void => {
@@ -59,13 +55,8 @@ export function mountOutlineTree(
     mark(current)
   }
 
-  const save = (): void => {
-    if (!saved) return
-    const ids = [...collapsed].filter((id) => toc.some((h) => h.id === id))
-    saved.store.set(saved.key, { ids }).catch(() => {
-      // Still collapsed in this tab; it just is not kept.
-    })
-  }
+  const kept = keepIds({ storage: options.storage, shown: () => toc.map((h) => h.id), apply: layout })
+  const collapsed = kept.ids
 
   nav.addEventListener('click', (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button.ofold')
@@ -74,28 +65,13 @@ export function mountOutlineTree(
     event.stopPropagation()
     const id = toc[rows.indexOf(button.parentElement as HTMLElement)]?.id
     if (id === undefined) return
-    touched = true
     if (!collapsed.delete(id)) collapsed.add(id)
-    layout()
-    save()
-  })
-
-  void options.storage.then(async (where) => {
-    if (!where) return
-    try {
-      const value = (await where.store.get(where.key)) as { ids?: unknown } | null | undefined
-      if (!touched && Array.isArray(value?.ids)) {
-        for (const id of value.ids) if (typeof id === 'string') collapsed.add(id)
-      }
-    } catch {
-      // Storage unavailable: collapsed entries last as long as the tab.
-    }
-    saved = where
-    layout()
+    kept.changed()
   })
 
   return {
     show(next) {
+      if (next === toc) return
       // An edit changes a heading or two: only the rows between the first and last change are made
       // again. A long outline is slow to build and lay out.
       const same = (a: OutlineHeading | undefined, b: OutlineHeading | undefined): boolean =>

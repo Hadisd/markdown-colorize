@@ -4,13 +4,12 @@
 //
 // render.ts draws each image as a placeholder with its address in data-img; showImages swaps the
 // placeholder for the picture once it arrives, and puts it back if the picture goes away.
-import { fingerprintText, textSize } from './fingerprint'
+import { askLocation, type Location } from './locate'
 
 type Answer =
   | { status: 'missing' }
   | { status: 'unchanged'; etag: string }
   | { status: 'data'; mime: string; size: number; etag: string; data: string; done: boolean }
-type Where = { files: string[]; root: string | null }
 type Request = (name: string, input: Record<string, unknown>) => Promise<unknown>
 
 // A file shown in the last few seconds is reused as is; after that the worker is asked whether it
@@ -54,6 +53,10 @@ type ImageLoader = {
   cached(src: string): string | null
   /** Whether the picture for `src` should fill the page's width (see svgFillsWidth). */
   fills(src: string): boolean
+  /** The document's file is known now, and images were added to its folder: looks again for missing ones. */
+  foundAt(location: Location): void
+  /** A picture just saved as `src`: shown from memory, without reading it back. */
+  remember(src: string, etag: string, picture: Blob, head: Uint8Array): void
   /** A blob: URL for `src`, or null when the worker cannot find it. */
   load(src: string): Promise<string | null>
 }
@@ -76,6 +79,8 @@ export function createImageLoader(deps: {
   type Job = { cancelled: boolean; promise: Promise<string | null> }
   const pending = new Map<string, Job>()
   let retained: Set<string> | null = null
+  /** Saved pictures whose Markdown is not on the page yet: kept until it has been. */
+  const fresh = new Set<string>()
   let totalBytes = 0
 
   const scheduleRevoke = (url: string): void => {
@@ -94,23 +99,21 @@ export function createImageLoader(deps: {
     for (const src of entries.keys()) {
       if (entries.size <= maxEntries && totalBytes <= maxTotalBytes) break
       // Displayed pictures stay valid; their memory is released when they leave the page.
-      if (src !== keep && !retained?.has(src)) forget(src)
+      if (src !== keep && !retained?.has(src) && !fresh.has(src)) forget(src)
     }
   }
 
-  let where: Where | null = null
+  let where: Location | null = null
   let whereAt = 0
-  let locating: Promise<Where> | null = null
-  const locate = (): Promise<Where> => {
+  let locating: Promise<Location> | null = null
+  const locate = (): Promise<Location> => {
     if (where && (where.files.length > 0 || now() - whereAt < RELOCATE_MS)) {
       return Promise.resolve(where)
     }
     locating ??= (async () => {
-      const t = text()
-      let found: Where = { files: [], root: null }
+      let found: Location = { files: [], root: null }
       try {
-        const r = (await request('colorize.locate', { ...fingerprintText(t), ...textSize(t) })) as Partial<Where> | null
-        found = { files: Array.isArray(r?.files) ? r.files.filter((f) => typeof f === 'string') : [], root: typeof r?.root === 'string' ? r.root : null }
+        found = await askLocation(request, text())
       } catch (error) {
         console.warn('[Markdown Colorize] could not find the open file for its images', error)
       }
@@ -136,6 +139,20 @@ export function createImageLoader(deps: {
       active--
       waiting.shift()?.()
     }
+  }
+
+  const keep = (src: string, etag: string, picture: Blob, head: Uint8Array): string => {
+    const url = createUrl(picture)
+    const replaced = entries.get(src)
+    totalBytes += picture.size - (replaced?.size ?? 0)
+    entries.delete(src)
+    const fills = /svg/i.test(picture.type) && svgFillsWidth(head)
+    entries.set(src, { url, etag, checkedAt: now(), size: picture.size, fills })
+    trim(src)
+    if (replaced) {
+      scheduleRevoke(replaced.url)
+    }
+    return url
   }
 
   const fetchImage = async (src: string, wanted: () => boolean): Promise<string | null> => {
@@ -177,24 +194,15 @@ export function createImageLoader(deps: {
       done = next.done
     }
     if (received !== first.size || !done) return null
-    const url = createUrl(new Blob(chunks, { type: first.mime }))
-    const replaced = entries.get(src)
-    totalBytes += received - (replaced?.size ?? 0)
-    entries.delete(src)
-    const fills = /svg/i.test(first.mime) && svgFillsWidth(chunks[0])
-    entries.set(src, { url, etag: first.etag, checkedAt: now(), size: received, fills })
-    trim(src)
-    if (replaced) {
-      scheduleRevoke(replaced.url)
-    }
-    return url
+    return keep(src, first.etag, new Blob(chunks, { type: first.mime }), chunks[0])
   }
 
   return {
     retain(sources) {
       retained = new Set(sources)
+      for (const src of retained) fresh.delete(src)
       for (const src of entries.keys()) {
-        if (!retained.has(src)) forget(src)
+        if (!retained.has(src) && !fresh.has(src)) forget(src)
       }
       for (const src of misses.keys()) {
         if (!retained.has(src)) misses.delete(src)
@@ -226,6 +234,15 @@ export function createImageLoader(deps: {
     },
     cached: (src) => entries.get(src)?.url ?? null,
     fills: (src) => entries.get(src)?.fills ?? false,
+    remember(src, etag, picture, head) {
+      misses.delete(src)
+      if (!retained?.has(src)) fresh.add(src)
+      keep(src, etag, picture, head)
+    },
+    foundAt(location) {
+      if (location.files.length > 0) where = location
+      misses.clear()
+    },
     load(src) {
       if (retained && !retained.has(src)) return Promise.resolve(null)
       const entry = entries.get(src)

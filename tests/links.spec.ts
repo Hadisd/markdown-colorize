@@ -2,13 +2,20 @@
 // Run with `npm test`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createImageService } from '../src/worker/main.ts'
 
+/** A temporary folder, deleted when the tests end. */
+const tempDir = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
 const setup = () => {
-  const base = mkdtempSync(join(tmpdir(), 'md-colorize-links-'))
+  const base = tempDir('md-colorize-links-')
   const root = join(base, 'repo')
   for (const dir of ['docs/guide', 'docs/site', '.git', 'packages/app']) mkdirSync(join(root, dir), { recursive: true })
   mkdirSync(join(base, 'outside'))

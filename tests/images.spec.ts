@@ -2,7 +2,7 @@
 // the frame's loader (editor/images.ts) talking to that worker. Run with `npm test`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +12,13 @@ import { createImageLoader, svgFillsWidth } from '../editor/images.ts'
 import { createImageService, type ImageAnswer } from '../src/worker/main.ts'
 import { CHUNK_BYTES } from '../src/worker/local.ts'
 import { downloadImage, isPublicAddress } from '../src/worker/remote.ts'
+
+/** A temporary folder, deleted when the tests end. */
+const tempDir = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
 
 const html = (md: string): string => renderBlocks(md).blocks.map((b) => b.html).join('')
 
@@ -50,7 +57,7 @@ test('fingerprint ignores line endings and a byte order mark', () => {
 
 /** A workspace with a document, an image bigger than one chunk, and things that must not be read. */
 const workspace = () => {
-  const base = mkdtempSync(join(tmpdir(), 'md-colorize-img-'))
+  const base = tempDir('md-colorize-img-')
   const root = join(base, 'repo')
   mkdirSync(join(root, 'docs', 'img'), { recursive: true })
   mkdirSync(join(root, '.github'), { recursive: true })
@@ -403,7 +410,7 @@ test('frame cache: incomplete images are not kept', async () => {
 
 test('worker: an image request does not ask Orca which workspace is focused', async () => {
   const calls: string[] = []
-  const root = mkdtempSync(join(tmpdir(), 'md-colorize-calls-'))
+  const root = tempDir('md-colorize-calls-')
   writeFileSync(join(root, 'a.png'), 'x')
   const service = createImageService({
     host: { call: async (method: string) => (calls.push(method), method === 'workspace.list' ? { workspaces: [{ path: root, hostId: 'local' }] } : null) },

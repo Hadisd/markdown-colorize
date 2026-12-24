@@ -1,5 +1,7 @@
 // The drawn text of a block as one string, and selections as offsets into it. What the page draws
 // from something other than the text itself (a formula, a badge, a footnote number) is left out.
+import { nextBlock } from './blocks'
+
 const NOT_TEXT = '.copy, .anchor, .fold, .callout-title, .fn-ref, .katex, .badge, .img-ph, [data-img]'
 // Blocks whose text is not inline Markdown.
 const NOT_INLINE = '.codeblock, .table-wrap, .diagram, .math-block, .mdx-module, .mdx-jsx'
@@ -34,11 +36,11 @@ export function textOffsets(root: Element, range: Range): { text: string; from: 
 /** The block `range` is in, when it is in one block of text only. */
 export function drawnSelection(range: Range): { blk: HTMLElement; text: string; from: number; to: number } | null {
   const blockOf = (node: Node): HTMLElement | null | undefined =>
-    (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('#doc > .blk')
+    (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('.blk')
   const blk = blockOf(range.startContainer)
   // Selecting a whole paragraph can end at the very start of the next block.
   if (!blk || (blockOf(range.endContainer) !== blk && range.endOffset !== 0)) return null
-  if (blockOf(range.endContainer) !== blk && blk.nextElementSibling !== blockOf(range.endContainer)) return null
+  if (blockOf(range.endContainer) !== blk && nextBlock(blk) !== blockOf(range.endContainer)) return null
   if (blk.querySelector(NOT_INLINE)) return null
   const at = textOffsets(blk, range)
   return at && { blk, ...at }
