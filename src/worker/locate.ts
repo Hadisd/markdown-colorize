@@ -8,6 +8,7 @@ import { isMarkdownPath, type ListFiles } from './files'
 
 const BOM_BYTES = 3
 const MAX_MATCHES = 8
+const STAT_BATCH = 32
 
 /**
  * `roots` in search order (the focused workspace first); the first root with a match wins. `bytes`
@@ -23,25 +24,29 @@ export async function locateDocument(options: {
   listFiles: ListFiles
 }): Promise<{ root: string; files: string[] } | null> {
   const { roots, fingerprint, bytes, lines = 0, listFiles } = options
+  const maxBytes = bytes + lines + BOM_BYTES
   for (const root of roots) {
     const markdown = (await listFiles(root)).filter(isMarkdownPath)
-    const sizes = await Promise.all(markdown.map((file) => stat(file).then((s) => s.size, () => -1)))
     const files: string[] = []
-    for (const [i, file] of markdown.entries()) {
-      if (sizes[i] < bytes || sizes[i] > bytes + lines + BOM_BYTES) {
-        continue
-      }
-      let text: string
-      try {
-        text = await readFile(file, 'utf8')
-      } catch {
-        continue
-      }
-      const other = fingerprintText(text)
-      if (other.length === fingerprint.length && other.hash === fingerprint.hash) {
-        files.push(file)
-        if (files.length >= MAX_MATCHES) {
-          break
+    for (let i = 0; i < markdown.length && files.length < MAX_MATCHES; i += STAT_BATCH) {
+      const batch = markdown.slice(i, i + STAT_BATCH)
+      const sizes = await Promise.all(batch.map((file) => stat(file).then((s) => s.size, () => -1)))
+      for (let j = 0; j < batch.length; j++) {
+        if (sizes[j] < bytes || sizes[j] > maxBytes) {
+          continue
+        }
+        let text: string
+        try {
+          text = await readFile(batch[j], 'utf8')
+        } catch {
+          continue
+        }
+        const other = fingerprintText(text)
+        if (other.length === fingerprint.length && other.hash === fingerprint.hash) {
+          files.push(batch[j])
+          if (files.length >= MAX_MATCHES) {
+            break
+          }
         }
       }
     }

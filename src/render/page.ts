@@ -80,43 +80,65 @@ export const plainText = (tokens: Token[]): string =>
     })
     .join('')
 
-type MarkedPage = { md: Marked; addHeadingText: (plain: string, depth: number) => string }
+type PageContext = { toc: TocEntry[]; seen: Map<string, number>; notes: Notes }
+let active: PageContext = { toc: [], seen: new Map(), notes: { number: new Map(), seenRef: new Set() } }
 
-export const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: boolean, notes: Notes, source: string): MarkedPage => {
+// GitHub's anchors (as github-slugger makes them): lower case, only letters, marks, digits, "_",
+// "-" and spaces kept, and each space a "-", so "Foo & Bar" is #foo--bar, "🚀 Launch" is #-launch
+// and "x²" is #x. A repeat takes the first free -1, -2...: "a", "a", "a-1" are #a, #a-1, #a-1-1.
+const slug = (text: string): string => {
+  const { seen } = active
+  const base = text.toLowerCase().replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc} -]/gu, '').replace(/ /g, '-') || 'section'
+  let id = base
+  while (seen.has(id)) {
+    const n = (seen.get(base) ?? 0) + 1
+    seen.set(base, n)
+    id = `${base}-${n}`
+  }
+  seen.set(id, 0)
+  return id
+}
+
+/** Lists a heading in the outline and gives its id. */
+export const addHeadingText = (plain: string, depth: number): string => {
+  const id = slug(plain)
+  active.toc.push({ depth, text: plain.replace(/\s+/g, ' ').trim(), id })
+  return id
+}
+
+export const formatHeading = (depth: number, id: string, inner: string): string =>
+  `<h${depth} id="${ANCHOR_PREFIX}${id}"><a class="anchor" href="#${id}" data-href="#${id}">#</a>${inner}</h${depth}>\n`
+
+const addHeading = (tokens: Token[], depth: number): string => addHeadingText(plainText(tokens), depth)
+
+const noteExtensions = footnoteExtensions(() => active.notes)
+
+type CompiledMarked = { md: Marked; parser: InstanceType<Marked['Parser']> }
+const markedCache = new Map<number, CompiledMarked>()
+
+const buildMarked = (mask: number): CompiledMarked => {
+  const mdx = (mask & 1) !== 0
+  const hasDoubleDollar = (mask & 2) !== 0
+  const hasDollar = (mask & 4) !== 0
+  const hasMark = (mask & 8) !== 0
+  const hasEmoji = (mask & 16) !== 0
+  const hasNotes = (mask & 32) !== 0
   const md = new Marked({ gfm: true, breaks: false })
-  // GitHub's anchors (as github-slugger makes them): lower case, only letters, marks, digits, "_",
-  // "-" and spaces kept, and each space a "-", so "Foo & Bar" is #foo--bar, "🚀 Launch" is #-launch
-  // and "x²" is #x. A repeat takes the first free -1, -2...: "a", "a", "a-1" are #a, #a-1, #a-1-1.
-  const slug = (text: string): string => {
-    const base = text.toLowerCase().replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc} -]/gu, '').replace(/ /g, '-') || 'section'
-    let id = base
-    while (seen.has(id)) {
-      const n = (seen.get(base) ?? 0) + 1
-      seen.set(base, n)
-      id = `${base}-${n}`
-    }
-    seen.set(id, 0)
-    return id
-  }
-  /** Lists a heading in the outline and gives its id. */
-  const addHeadingText = (plain: string, depth: number): string => {
-    const id = slug(plain)
-    toc.push({ depth, text: plain.replace(/\s+/g, ' ').trim(), id })
-    return id
-  }
-  const addHeading = (tokens: Token[], depth: number): string => addHeadingText(plainText(tokens), depth)
-  // Block-extension start hooks scan the remaining file, even when their syntax never appears.
-  md.use({ extensions: [
-    ...(source.includes('$$') ? [mathBlock] : []),
-    ...(source.includes('$') ? [mathInline] : []),
-    markInline, emojiInline, ...footnoteExtensions(notes)
-  ] })
+  // Extension start hooks scan remaining text even when their syntax never appears: only enable what is present.
+  const extensions = [
+    ...(hasDoubleDollar ? [mathBlock] : []),
+    ...(hasDollar ? [mathInline] : []),
+    ...(hasMark ? [markInline] : []),
+    ...(hasEmoji ? [emojiInline] : []),
+    ...(hasNotes ? noteExtensions : [])
+  ]
+  if (extensions.length > 0) md.use({ extensions })
   md.use({
     renderer: {
       heading({ tokens, depth }: Tokens.Heading): string {
         const inner = this.parser.parseInline(tokens)
         const id = addHeading(tokens, depth)
-        return `<h${depth} id="${ANCHOR_PREFIX}${id}"><a class="anchor" href="#${id}" data-href="#${id}">#</a>${inner}</h${depth}>\n`
+        return formatHeading(depth, id, inner)
       },
       code({ text, lang }: Tokens.Code): string {
         const info = (lang ?? '').trim()
@@ -224,5 +246,39 @@ export const makeMarked = (toc: TocEntry[], seen: Map<string, number>, mdx: bool
       }
     }
   })
-  return { md, addHeadingText }
+  return { md, parser: new md.Parser(md.defaults) }
+}
+
+export const withMarked = <T>(
+  toc: TocEntry[],
+  seen: Map<string, number>,
+  mdx: boolean,
+  notes: Notes,
+  source: string,
+  fn: (compiled: CompiledMarked & { mask: number }) => T
+): T => {
+  const hasDoubleDollar = source.includes('$$')
+  const hasDollar = hasDoubleDollar || source.includes('$')
+  const hasMark = source.includes('==')
+  const hasEmoji = source.includes(':')
+  const hasNotes = notes.number.size > 0
+  const mask =
+    (mdx ? 1 : 0) |
+    (hasDoubleDollar ? 2 : 0) |
+    (hasDollar ? 4 : 0) |
+    (hasMark ? 8 : 0) |
+    (hasEmoji ? 16 : 0) |
+    (hasNotes ? 32 : 0)
+  let compiled = markedCache.get(mask)
+  if (!compiled) {
+    compiled = buildMarked(mask)
+    markedCache.set(mask, compiled)
+  }
+  const prev = active
+  active = { toc, seen, notes }
+  try {
+    return fn({ ...compiled, mask })
+  } finally {
+    active = prev
+  }
 }

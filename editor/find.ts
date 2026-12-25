@@ -18,9 +18,9 @@ const makeHighlight = (ranges: AbstractRange[]): unknown => {
 }
 
 const MAX_MATCHES = 5000
-// Text you cannot see (.katex-mathml is KaTeX's hidden copy of each formula, for screen readers) or that
-// is not the file's.
-const NOT_TEXT = '.copy, script, style, .katex-mathml'
+// Text you cannot see (.katex-mathml is KaTeX's hidden copy of each formula, for screen readers;
+// .anchor is the display:none "#" inside each heading) or that is not the file's.
+const NOT_TEXT = '.copy, .anchor, script, style, .katex-mathml'
 
 /** The text of a block as one string, and the text nodes it is made of, each with where it starts. */
 type BlockText = { text: string; lower: string | null; nodes: Text[]; starts: number[] }
@@ -42,14 +42,17 @@ function readText(block: Element): BlockText {
   return { text, lower: lower.length === text.length ? lower : null, nodes, starts } // some letters change length when lowercased
 }
 
-/** Every case-insensitive occurrence of `query`, block by block. */
-function findRanges(blocks: BlockText[], query: string): StaticRange[] {
+/** Every case-insensitive occurrence of `query`, block by block. Reads block text lazily so hitting
+ *  MAX_MATCHES on a short query stops without walking the rest of a huge page. */
+function findRanges(blocks: Element[], textOf: (block: Element) => BlockText, query: string): StaticRange[] {
   const out: StaticRange[] = []
   if (query === '') {
     return out
   }
   const lowerQuery = query.toLowerCase()
-  for (const { text, lower, nodes, starts } of blocks) {
+  for (const block of blocks) {
+    if (out.length >= MAX_MATCHES) break
+    const { text, lower, nodes, starts } = textOf(block)
     const hay = lower ?? text
     const needle = lower === null ? query : lowerQuery
     /** The node that holds the character at `p`, and the offset of `pos` in it. */
@@ -104,16 +107,17 @@ export function mountFind(parts: {
     }
   }
   const changes = new MutationObserver(forget)
-  const texts = (): BlockText[] => {
+  const textOf = (block: Element): BlockText => {
+    const known = read.get(block)
+    if (known) return known
+    const text = readText(block)
+    if (block !== docEl) read.set(block, text)
+    return text
+  }
+  const searchBlocks = (): Element[] => {
     forget(changes.takeRecords())
     const blocks = blocksOf(docEl)
-    return (blocks.length ? blocks : [docEl]).map((block) => {
-      const known = read.get(block)
-      if (known) return known
-      const text = readText(block)
-      if (block !== docEl) read.set(block, text)
-      return text
-    })
+    return blocks.length ? blocks : [docEl]
   }
 
   /** Scrolls to a match. The element that holds its text can be larger than the screen, such as a long block
@@ -152,7 +156,7 @@ export function mountFind(parts: {
 
   const search = (keepPlace: boolean, jump: boolean): void => {
     const was = index
-    matches = input.value === '' ? [] : findRanges(texts(), input.value)
+    matches = input.value === '' ? [] : findRanges(searchBlocks(), textOf, input.value)
     index = matches.length ? (keepPlace && was >= 0 && was < matches.length ? was : 0) : -1
     paint(jump, true)
   }

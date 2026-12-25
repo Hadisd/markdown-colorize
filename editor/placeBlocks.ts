@@ -49,21 +49,44 @@ export function createBlockPlacer(docEl: HTMLElement) {
       if (blk) drawnFrom.delete(blk)
     },
 
+    /** Builds a block element and remembers its rendered HTML so future redraws can reuse it. */
+    makeBlock(b: Drawn): HTMLElement {
+      const made = blockElement(b)
+      drawnFrom.set(made, b.html)
+      return made
+    },
+
+    /** Remembers the HTML a block was drawn from (e.g., when an unchanged edit restores it). */
+    trackBlock(blk: Element, html: string): void {
+      drawnFrom.set(blk, html)
+    },
+
+    /** The HTML `blk` was drawn from, if tracked. */
+    htmlOf(blk: Element): string | undefined {
+      return drawnFrom.get(blk)
+    },
+
     /** Shows `blocks`, keeping each element already showing the same HTML and making only the rest.
      *  `held` is an element being typed in, shown as block `at`: it is never moved, so it keeps the focus.
      *  True when nothing was kept: the page is new. */
     place(blocks: Drawn[], held?: { at: number; el: HTMLElement }): boolean {
       const shown = blocksOf(docEl)
-      const pool = new Map<string, Element[]>()
+      // Cursor-based queues avoid O(k^2) Array.shift() when many blocks share identical HTML (e.g. <hr>).
+      const pool = new Map<string, { items: Element[]; next: number }>()
       for (const child of shown) {
         const html = drawnFrom.get(child)
         if (html !== undefined) {
-          const list = pool.get(html)
-          if (list) list.push(child)
-          else pool.set(html, [child])
+          const entry = pool.get(html)
+          if (entry) entry.items.push(child)
+          else pool.set(html, { items: [child], next: 0 })
         }
       }
-      const kept = blocks.map((b, i) => (i === held?.at ? held.el : pool.get(b.html)?.shift()))
+      const take = (html: string): Element | undefined => {
+        const entry = pool.get(html)
+        if (!entry || entry.next >= entry.items.length) return undefined
+        return entry.items[entry.next++]
+      }
+      const kept = blocks.map((b, i) => (i === held?.at ? held.el : take(b.html)))
       const nodes = blocks.map((b, i) => {
         const same = kept[i]
         if (same) {

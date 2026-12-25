@@ -14,30 +14,64 @@ export function layOutAround(blk: Element): void {
   for (const near of [part?.previousElementSibling, part, part?.nextElementSibling]) near?.classList.remove('later')
 }
 
+const activeCancel = new WeakMap<HTMLElement, () => void>()
+
+const scheduleIdle = (cb: () => void): number =>
+  typeof requestIdleCallback === 'function' ? requestIdleCallback(cb, { timeout: 200 }) : window.setTimeout(cb, 16)
+
+const cancelIdle = (id: number): void => {
+  if (typeof cancelIdleCallback === 'function') cancelIdleCallback(id)
+  else clearTimeout(id)
+}
+
 /** To be called before the page is measured, when it is shown from its top. */
 export function layOutLater(docEl: HTMLElement): void {
+  activeCancel.get(docEl)?.()
+  activeCancel.delete(docEl)
   const parts = Array.from(docEl.children).slice(FIRST_PARTS)
   if (parts.length === 0) return
   for (const part of parts) part.classList.add('later')
+  let rafId = 0
+  let idleId = 0
+  let stopped = false
+  const done = new AbortController()
+  const stop = (): void => {
+    if (stopped) return
+    stopped = true
+    done.abort()
+    if (rafId) cancelAnimationFrame(rafId)
+    if (idleId) cancelIdle(idleId)
+    rafId = idleId = 0
+    if (activeCancel.get(docEl) === stop) activeCancel.delete(docEl)
+  }
   const show = (count: number): void => {
     for (const part of parts.splice(0, count)) part.classList.remove('later')
   }
-  const done = new AbortController()
   const finish = (): void => {
-    done.abort()
+    stop()
     show(parts.length)
   }
+  activeCancel.set(docEl, stop)
   for (const name of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
     window.addEventListener(name, finish, { capture: true, passive: true, signal: done.signal })
   }
   let count = 2
   const step = (): void => {
+    idleId = 0
+    if (stopped || parts.length === 0) {
+      stop()
+      return
+    }
     const start = performance.now()
     show(count)
     docEl.getBoundingClientRect() // lays them out now, so that the time it takes is known
-    count = Math.max(1, Math.round(count * Math.min(4, STEP_MS / (performance.now() - start))))
-    if (parts.length > 0) requestIdleCallback(step, { timeout: 200 })
-    else done.abort()
+    const elapsed = Math.max(1, performance.now() - start)
+    count = Math.max(1, Math.round(count * Math.min(4, STEP_MS / elapsed)))
+    if (parts.length > 0 && !stopped) idleId = scheduleIdle(step)
+    else stop()
   }
-  requestAnimationFrame(() => requestIdleCallback(step, { timeout: 200 }))
+  rafId = requestAnimationFrame(() => {
+    rafId = 0
+    if (!stopped && parts.length > 0) idleId = scheduleIdle(step)
+  })
 }

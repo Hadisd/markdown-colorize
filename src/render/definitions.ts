@@ -33,8 +33,8 @@ export const definitionPicker = (all: string): ((source: string) => string) => {
       return ''
     }
     const used = new Set(always)
-    // On one line: a label may run over a line break.
-    for (const m of source.replace(/\s+/g, ' ').matchAll(LABEL)) {
+    // `[^[\]\\]` already matches line breaks, and normalize() collapses whitespace on each label.
+    for (const m of source.matchAll(LABEL)) {
       for (const i of byLabel.get(normalize(m[1])) ?? []) used.add(i)
     }
     // In the file's order: of two definitions with one label, the first counts.

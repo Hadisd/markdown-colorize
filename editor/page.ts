@@ -1,6 +1,5 @@
 // Draws the file: its blocks, and what is worked out from the whole of it (the outline, the word
 // count and the link definitions).
-import KATEX_CSS from './vendor/katex-css.js'
 import { ANCHOR_PREFIX, renderBlocks, type Block, type BlockRender, type RenderOptions } from './vendor/render.js'
 import { blocksOf, setSpan } from './blocks'
 import { renderDiagrams } from './diagrams'
@@ -72,14 +71,23 @@ export function mountPage(o: {
     docEl.innerHTML = EMPTY
     setSpan(blocksOf(docEl)[0], 0, 0)
   }
-  // KaTeX's styles hold its fonts, which take a while to read: added with the first formula, before the page's
-  // own styles, which change some of them.
-  let mathStyle: HTMLElement | null = null
+  // KaTeX's stylesheet (361 KB with inlined fonts) is loaded dynamically only when a file has math,
+  // cutting startup JS parse time on ordinary Markdown files.
+  let mathStyleLoading: Promise<void> | null = null
+  const ensureMathStyle = (): void => {
+    if (mathStyleLoading) return
+    mathStyleLoading = import('./vendor/katex-css.js')
+      .then(({ default: css }) => {
+        document.head.prepend(el('style', {}, css))
+      })
+      .catch(() => {
+        mathStyleLoading = null
+      })
+  }
   const render = (text: string, options: RenderOptions = {}): BlockRender => {
     const drawn = renderBlocks(text, { mdx, ...options })
-    if (!mathStyle && drawn.blocks.some((b) => b.html.includes('class="katex'))) {
-      mathStyle = el('style', {}, KATEX_CSS)
-      document.head.prepend(mathStyle)
+    if (!mathStyleLoading && !options.metaOnly && drawn.blocks.some((b) => b.html.includes('class="katex'))) {
+      ensureMathStyle()
     }
     return drawn
   }
@@ -87,10 +95,17 @@ export function mountPage(o: {
   return {
     say,
     showWords,
+    preloadMathCss: ensureMathStyle,
     /** The whole file, for `draw`. */
     renderPage: (text: string): BlockRender => render(text),
     /** Code that changes a block's content in place says so first, so it is drawn again and not reused. */
     changedInPlace: placer.changedInPlace,
+    /** Creates a block element tracked by the placer so subsequent redraws can reuse it. */
+    makeBlock: placer.makeBlock,
+    /** Re-registers an unchanged restored block so subsequent redraws can still reuse it. */
+    trackBlock: placer.trackBlock,
+    /** The HTML a block was drawn from, if tracked. */
+    htmlOf: placer.htmlOf,
 
     /** Draws a piece of the file on its own, with the file's link definitions. */
     renderPart: (text: string): Block[] => render(text, { definitions }).blocks,
@@ -123,14 +138,16 @@ export function mountPage(o: {
       o.refreshFind()
     },
 
-    /** Some blocks were drawn again: fills in their diagrams and images. */
-    partsDrawn(): void {
-      if (blocksOf(docEl).length === 0) showEmpty()
-      o.refreshFolds()
+    /** Some blocks were drawn again: fills in their diagrams and images. With `inCell`, skips folding/tab-stop work. */
+    partsDrawn(inCell = false): void {
+      if (!inCell) {
+        if (blocksOf(docEl).length === 0) showEmpty()
+        o.refreshFolds()
+      }
       void renderDiagrams(docEl)
       showImages(docEl, images)
       o.refreshFind()
-      ensureTabStop()
+      if (!inCell) ensureTabStop()
     },
 
     /** The outline, word count, link definitions and source ranges from the whole file. */

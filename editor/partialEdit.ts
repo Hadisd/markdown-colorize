@@ -15,8 +15,22 @@ type EditPart = {
 
 type ListParent = NonNullable<Parameters<typeof listItemRanges>[1]>[number]
 
+/** Caret range at viewport point (x, y), using caretRangeFromPoint or the standard caretPositionFromPoint fallback. */
+export const caretAtPoint = (x: number, y: number): Range | null => {
+  if (typeof document.caretRangeFromPoint === 'function') {
+    return document.caretRangeFromPoint(x, y)
+  }
+  const pos = (document as unknown as { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null })
+    .caretPositionFromPoint?.(x, y)
+  if (!pos) return null
+  const range = document.createRange()
+  range.setStart(pos.offsetNode, pos.offset)
+  range.collapse(true)
+  return range
+}
+
 const caretIn = (root: HTMLElement, x: number, y: number): Range | null => {
-  const caret = document.caretRangeFromPoint?.(x, y)
+  const caret = caretAtPoint(x, y)
   return caret && root.contains(caret.startContainer) ? caret : null
 }
 

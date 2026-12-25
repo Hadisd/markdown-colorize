@@ -1,5 +1,5 @@
 // Regression tests for what keeps long files fast. Run `npm run test:browser`, then open the printed URL.
-import { blocksInView, blocksOf, insertBlock, nextBlock, previousBlock, spanOf, tidyParts } from '../editor/blocks'
+import { blockAt, blockNear, blocksInView, blocksOf, firstShownBlockBelow, insertBlock, nextBlock, previousBlock, spanOf, tidyParts } from '../editor/blocks'
 import { mountFind } from '../editor/find'
 import { layOutLater } from '../editor/layOutLater'
 import { partAtSource } from '../editor/partialEdit'
@@ -52,12 +52,25 @@ async function restOfThePage() {
   }
   draw()
   equal(waiting(), 9, 'parts that wait')
+  // A second layOutLater cancels the first cleanly without leaving stale parts.
+  draw()
+  equal(waiting(), 9, 'parts after redraw')
   window.dispatchEvent(new Event('pointerdown'))
   equal(waiting(), 0, 'after a press')
   draw()
   const deadline = Date.now() + 5000
   while (waiting() > 0 && Date.now() < deadline) await pause(20)
   equal(waiting(), 0, 'after a while')
+  // Part-aware blockAt / firstShownBlockBelow / blockNear agree on a multi-part page.
+  const all = blocksOf(docEl)
+  for (const idx of [0, 39, 40, 120, 399]) {
+    const { from, to } = spanOf(all[idx])
+    equal(blockAt(docEl, from) === all[idx], true, `blockAt(${idx})`)
+    equal(blockAt(docEl, to, true) === all[idx], true, `blockAt end(${idx})`)
+  }
+  const mid = all[150].getBoundingClientRect()
+  equal(firstShownBlockBelow(docEl, mid.top - 1) === all[150], true, 'firstShownBlockBelow')
+  equal(blockNear(docEl, mid.left + 2, mid.top + 2)?.blk === all[150], true, 'blockNear')
   close()
 }
 

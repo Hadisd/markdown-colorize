@@ -22,16 +22,26 @@ export function mountOutlineTree(
    *  entry, the entry that holds it is marked instead. */
   mark(id: string): void
 } {
+  type RowState = {
+    row: HTMLElement
+    button: HTMLButtonElement
+    link: HTMLAnchorElement
+    hidden: boolean
+    empty: boolean | null
+    open: boolean | null
+  }
   let toc: OutlineHeading[] = []
-  let rows: HTMLElement[] = []
+  let rows: RowState[] = []
+  let indexById = new Map<string, number>()
+  const rowId = new WeakMap<Element, string>()
   let current = ''
   let marked: HTMLElement | null = null
 
   const mark = (id: string): void => {
     current = id
-    let at = toc.findIndex((h) => h.id === id)
-    while (at > 0 && rows[at].classList.contains('ohidden')) at--
-    const link = rows[at]?.querySelector('a') ?? null
+    let at = indexById.get(id) ?? -1
+    while (at > 0 && rows[at].hidden) at--
+    const link = at >= 0 ? rows[at].link : null
     if (link === marked) return
     marked?.classList.remove('current')
     marked = link
@@ -41,17 +51,25 @@ export function mountOutlineTree(
 
   const layout = (): void => {
     const { hidden, empty } = foldLayout(toc.map((h) => h.depth), toc.map((h) => collapsed.has(h.id)))
-    rows.forEach((row, i) => {
-      row.classList.toggle('ohidden', hidden[i])
-      const button = row.querySelector<HTMLButtonElement>('button.ofold')
-      if (!button) return
+    for (let i = 0; i < rows.length; i++) {
+      const item = rows[i]
+      if (hidden[i] !== item.hidden) {
+        item.hidden = hidden[i]
+        item.row.classList.toggle('ohidden', hidden[i])
+      }
       const open = empty[i] || !collapsed.has(toc[i].id)
-      button.hidden = empty[i]
-      row.classList.toggle('collapsed', !open)
-      button.setAttribute('aria-expanded', String(open))
-      button.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${toc[i].text}`)
-      button.title = open ? 'Collapse' : 'Expand'
-    })
+      if (empty[i] !== item.empty) {
+        item.empty = empty[i]
+        item.button.hidden = empty[i]
+      }
+      if (open !== item.open) {
+        item.open = open
+        item.row.classList.toggle('collapsed', !open)
+        item.button.setAttribute('aria-expanded', String(open))
+        item.button.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${toc[i].text}`)
+        item.button.title = open ? 'Collapse' : 'Expand'
+      }
+    }
     mark(current)
   }
 
@@ -63,7 +81,7 @@ export function mountOutlineTree(
     if (!button) return
     event.preventDefault()
     event.stopPropagation()
-    const id = toc[rows.indexOf(button.parentElement as HTMLElement)]?.id
+    const id = button.parentElement ? rowId.get(button.parentElement) : undefined
     if (id === undefined) return
     if (!collapsed.delete(id)) collapsed.add(id)
     kept.changed()
@@ -82,7 +100,7 @@ export function mountOutlineTree(
       let end = 0
       while (end < Math.min(old.length, next.length) - start && same(old[old.length - 1 - end], next[next.length - 1 - end])) end++
       toc = next
-      const made = toc.slice(start, toc.length - end).map((h) => {
+      const made: RowState[] = toc.slice(start, toc.length - end).map((h) => {
         const row = document.createElement('div')
         row.className = `orow d${h.depth}`
         const button = document.createElement('button')
@@ -99,12 +117,17 @@ export function mountOutlineTree(
         tag.textContent = `H${h.depth}`
         a.append(tag, h.text)
         row.append(button, a)
-        return row
+        rowId.set(row, h.id)
+        return { row, button, link: a, hidden: false, empty: null, open: null }
       })
+      indexById = new Map()
+      for (let i = 0; i < toc.length; i++) if (!indexById.has(toc[i].id)) indexById.set(toc[i].id, i)
       if (old.length && toc.length) {
-        const after = rows[old.length - end] ?? null
-        for (const row of rows.slice(start, old.length - end)) row.remove()
-        for (const row of made) nav.insertBefore(row, after)
+        const after = rows[old.length - end]?.row ?? null
+        for (let i = start; i < old.length - end; i++) rows[i].row.remove()
+        const frag = document.createDocumentFragment()
+        for (const item of made) frag.append(item.row)
+        nav.insertBefore(frag, after)
         rows.splice(start, old.length - end - start, ...made)
         layout()
         return
@@ -116,7 +139,7 @@ export function mountOutlineTree(
       const none = document.createElement('p')
       none.className = 'outline-none'
       none.textContent = 'No headings'
-      nav.replaceChildren(head, ...(rows.length ? rows : [none]))
+      nav.replaceChildren(head, ...(rows.length ? rows.map((r) => r.row) : [none]))
       layout()
     },
     mark

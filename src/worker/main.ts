@@ -53,15 +53,21 @@ export function createImageService(deps: {
 
   const localWorkspaces = (): Promise<Workspace[]> => {
     if (!workspaces || now() - workspaces.at >= workspaceTtlMs) {
-      const value = host
-        .call('workspace.list')
-        .then((r) =>
-          (((r as { workspaces?: Workspace[] } | null)?.workspaces ?? []) as Workspace[]).filter(
-            (w) => (w.hostId === 'local' || w.hostId == null) && typeof w.path === 'string' && path.isAbsolute(w.path)
+      const entry: { at: number; value: Promise<Workspace[]> } = {
+        at: now(),
+        value: host
+          .call('workspace.list')
+          .then((r) =>
+            (((r as { workspaces?: Workspace[] } | null)?.workspaces ?? []) as Workspace[]).filter(
+              (w) => (w.hostId === 'local' || w.hostId == null) && typeof w.path === 'string' && path.isAbsolute(w.path)
+            )
           )
-        )
-        .catch(() => [])
-      workspaces = { at: now(), value }
+          .catch(() => {
+            if (workspaces === entry) workspaces = null
+            return []
+          })
+      }
+      workspaces = entry
     }
     return workspaces.value
   }
@@ -170,7 +176,8 @@ export function createImageService(deps: {
     if (!found || !mime || found.size > MAX_IMAGE_BYTES) {
       return MISSING
     }
-    return answer({ etag: imageEtag(found.mtimeMs, found.size), mime, size: found.size, offset, known, read: () => readChunk(found.path, offset) })
+    const readLen = Math.min(CHUNK_BYTES, Math.max(0, found.size - offset))
+    return answer({ etag: imageEtag(found.mtimeMs, found.size), mime, size: found.size, offset, known, read: () => readChunk(found.path, offset, readLen) })
   }
 
   const saver = createImageSaver()

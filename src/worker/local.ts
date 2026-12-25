@@ -124,9 +124,10 @@ async function findLocal(
 }
 
 export async function readChunk(file: string, offset: number, length = CHUNK_BYTES): Promise<Uint8Array> {
+  if (length <= 0) return new Uint8Array(0)
   const handle = await open(file, 'r')
   try {
-    const buffer = Buffer.alloc(length)
+    const buffer = Buffer.allocUnsafe(length)
     const { bytesRead } = await handle.read(buffer, 0, length, offset)
     return buffer.subarray(0, bytesRead)
   } finally {

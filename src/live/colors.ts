@@ -8,7 +8,7 @@ import { isTree } from '../tree'
 
 /** `codeLang` and `highlight` as in LiveOptions; without `highlight`, code gets no colors. */
 type DecoOptions = { codeLang?: string; highlight?: (code: string, lang: string) => string }
-type Colors = { syntax: DecorationSet; code: DecorationSet }
+type Colors = { syntax: DecorationSet; code: DecorationSet; hasCode: boolean }
 
 const MAX_DECORATED = 400_000 // characters; a bigger block stays plain so typing stays fast
 
@@ -42,10 +42,11 @@ export function htmlToRanges(html: string): { from: number; to: number; cls: str
 export function buildDecorations(state: EditorState, options: DecoOptions): Colors {
   const doc = state.doc
   if (doc.length > MAX_DECORATED) {
-    return { syntax: Decoration.none, code: Decoration.none }
+    return { syntax: Decoration.none, code: Decoration.none, hasCode: false }
   }
   const items: Range<Decoration>[] = []
   const codeItems: Range<Decoration>[] = []
+  let hasCode = options.codeLang !== undefined
   const addCodeColors = (code: string, from: number, lang: string): void => {
     if (!options.highlight) return
     try {
@@ -61,7 +62,7 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
   }
   if (options.codeLang !== undefined) {
     if (options.highlight) addCodeColors(doc.toString(), 0, options.codeLang)
-    return { syntax: Decoration.none, code: Decoration.set(codeItems, true) }
+    return { syntax: Decoration.none, code: Decoration.set(codeItems, true), hasCode: true }
   }
   const lineClasses = new Map<number, Set<string>>() // line start -> classes, so each line gets one decoration
   const addLine = (pos: number, cls: string): void => {
@@ -82,7 +83,10 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
   }
 
   // Front matter is plain YAML: dim and monospace, with no Markdown styling inside it.
-  const fmEnd = FRONT_MATTER.exec(doc.sliceString(0, Math.min(doc.length, 4000)))?.[0].length ?? 0
+  const fmEnd =
+    doc.length >= 7 && doc.sliceString(0, 3) === '---'
+      ? FRONT_MATTER.exec(doc.sliceString(0, Math.min(doc.length, 64_000)))?.[0].length ?? 0
+      : 0
   if (fmEnd > 0) {
     addLines(0, Math.max(0, fmEnd - 1), 'cm-front')
   }
@@ -112,6 +116,7 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
           addLines(from, to, 'cm-quote')
           return
         case 'FencedCode': {
+          hasCode = true
           addLines(from, to, 'cm-codeblock')
           addLine(from, 'cm-codefence cm-codetop')
           const last = doc.lineAt(to)
@@ -226,7 +231,7 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
   for (const [start, classes] of lineClasses) {
     items.push(Decoration.line({ class: [...classes].join(' ') }).range(start))
   }
-  return { syntax: Decoration.set(items, true), code: Decoration.set(codeItems, true) }
+  return { syntax: Decoration.set(items, true), code: Decoration.set(codeItems, true), hasCode }
 }
 
 export const refreshCodeColors = StateEffect.define<null>()
@@ -237,13 +242,21 @@ export const colorField = (options: DecoOptions): StateField<Colors & { pending:
     update(value, tr) {
       const refresh = tr.effects.some((e) => e.is(refreshCodeColors))
       if (!tr.docChanged && !refresh && syntaxTree(tr.state) === syntaxTree(tr.startState)) return value
+      if (refresh && !tr.docChanged && !value.pending) return value
       if (tr.state.doc.length > MAX_DECORATED) {
-        return { syntax: Decoration.none, code: Decoration.none, pending: false }
+        return { syntax: Decoration.none, code: Decoration.none, hasCode: false, pending: false }
       }
       const pending = tr.docChanged || (value.pending && !refresh)
       if (pending) {
         // Keep existing code colors aligned with edits; only the cheap Markdown styles rebuild.
-        return { syntax: buildDecorations(tr.state, { codeLang: options.codeLang }).syntax, code: value.code.map(tr.changes), pending: true }
+        const next = buildDecorations(tr.state, { codeLang: options.codeLang })
+        const needCodeRefresh = next.hasCode || value.hasCode
+        return {
+          syntax: next.syntax,
+          code: needCodeRefresh ? value.code.map(tr.changes) : Decoration.none,
+          hasCode: next.hasCode,
+          pending: needCodeRefresh
+        }
       }
       return { ...buildDecorations(tr.state, options), pending: false }
     },

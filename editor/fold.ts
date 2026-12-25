@@ -24,7 +24,16 @@ export function foldLayout(depths: number[], folded: boolean[]): { hidden: boole
 /** The heading a block shows, if it is one the outline lists (it has a # anchor). */
 const headingOf = (blk: Element): HTMLElement | null => {
   const h = blk.firstElementChild
-  return h instanceof HTMLElement && /^H[1-6]$/.test(h.tagName) && h.querySelector(':scope > a.anchor') ? h : null
+  if (!(h instanceof HTMLElement)) return null
+  const tag = h.tagName
+  if (tag.length !== 2 || tag.charCodeAt(0) !== 72) return null
+  const level = tag.charCodeAt(1) - 48
+  if (level < 1 || level > 6) return null
+  const first = h.firstElementChild
+  if (first?.tagName === 'A' && first.classList.contains('anchor')) return h
+  const second = first?.nextElementSibling
+  if (second?.tagName === 'A' && second.classList.contains('anchor')) return h
+  return h.querySelector(':scope > a.anchor') ? h : null
 }
 /** A heading's level, 0 for any other block. */
 export const levelOf = (blk: Element | undefined): number => Number((blk && headingOf(blk))?.tagName[1] ?? 0)
@@ -84,15 +93,25 @@ export function mountFolding(options: {
 
   const apply = (): void => {
     const list = blocksOf(docEl)
-    const heads = list.map(info)
-    const { hidden, empty } = foldLayout(heads.map((h) => h.depth), heads.map((h) => h.depth > 0 && folded.has(h.id)))
+    const n = list.length
+    const heads = new Array<Known>(n)
+    const depths = new Array<number>(n)
+    const isFoldedIn = new Array<boolean>(n)
+    for (let i = 0; i < n; i++) {
+      const h = info(list[i])
+      heads[i] = h
+      depths[i] = h.depth
+      isFoldedIn[i] = h.depth > 0 && folded.has(h.id)
+    }
+    const { hidden, empty } = foldLayout(depths, isFoldedIn)
     let anyHidden = false
     let anyFolded = false
     let foldable = false
-    list.forEach((blk, i) => {
+    for (let i = 0; i < n; i++) {
+      const blk = list[i]
       const head = heads[i]
       const isEmpty = head.depth > 0 && empty[i]
-      const isFolded = head.depth > 0 && folded.has(head.id) && !empty[i]
+      const isFolded = isFoldedIn[i] && !empty[i]
       // Most blocks stay as they are, and a long file has thousands: only what changed is written.
       if (hidden[i] !== head.hidden) blk.classList.toggle('fold-hidden', (head.hidden = hidden[i]))
       if (isEmpty !== head.empty) blk.classList.toggle('fold-empty', (head.empty = isEmpty))
@@ -103,7 +122,7 @@ export function mountFolding(options: {
       anyHidden ||= hidden[i]
       anyFolded ||= isFolded
       foldable ||= head.depth > 0 && !empty[i]
-    })
+    }
     // Tab reaches the page through one block: never one folded out of sight.
     const stop = anyHidden ? docEl.querySelector<HTMLElement>('.blk.fold-hidden[tabindex="0"]') : null
     if (stop) {
@@ -167,11 +186,21 @@ export function mountFolding(options: {
       folded.clear()
       if (fold) {
         const heads = blocksOf(docEl).map(info).filter((h) => h.depth > 0 && h.id)
-        // A file's one title (its only heading of the top level) stays open: folded, it would hide
-        // the whole file behind one line. Its sections fold instead.
-        const top = Math.min(...heads.map((h) => h.depth))
-        const titles = heads.filter((h) => h.depth === top)
-        for (const h of heads) if (!(titles.length === 1 && h === titles[0])) folded.add(h.id)
+        if (heads.length > 0) {
+          // A file's one title (its only heading of the top level) stays open: folded, it would hide
+          // the whole file behind one line. Its sections fold instead.
+          let top = 7
+          for (const h of heads) if (h.depth < top) top = h.depth
+          let titleCount = 0
+          let soleTitle: Known | null = null
+          for (const h of heads) {
+            if (h.depth === top) {
+              titleCount++
+              soleTitle = h
+            }
+          }
+          for (const h of heads) if (!(titleCount === 1 && h === soleTitle)) folded.add(h.id)
+        }
       }
       kept.changed()
     }

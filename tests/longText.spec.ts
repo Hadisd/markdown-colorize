@@ -61,3 +61,21 @@ test('a long block of code is drawn in boxes of whole lines, with the same text'
   assert.match(block(lines(250, (i) => `let a${i} = "<b>"`)), /class="lines"/)
   assert.doesNotMatch(block(lines(100, (i) => `let a${i} = 1`)), /class="lines"/)
 })
+
+test('fast word counting matches the Unicode regex on mixed scripts, punctuation and data URLs', () => {
+  const ref = (text: string): number =>
+    text
+      .split(/\bdata:[\w.+-]+\/[\w.+-]+(?:;[\w.+-]+=[^;,\s)]*)*;base64,[A-Za-z0-9+/=]+/g)
+      .reduce((n, part) => n + (part.match(/[\p{L}\p{N}'’-]+/gu) ?? []).length, 0)
+  const samples = [
+    '',
+    'plain ascii words 123',
+    "don't can’t rock-and-roll snake_case_word",
+    'café naïve über 日本語 한국어-단어 東京’s',
+    'a—b…c🚀d data:image/png;base64,AAAA/bb+c= tail_1',
+    'pre_é_post\né_start\nend_é\n'
+  ]
+  for (const s of samples) {
+    assert.equal(countWords(s), ref(s), JSON.stringify(s))
+  }
+})

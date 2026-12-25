@@ -1,7 +1,7 @@
 // Moving a block: the block you clicked has a grip on its left. Dragging it moves the block's
 // Markdown to another place in the file; a folded heading takes its whole section along. Alt with the
 // up or down arrow moves it one place.
-import { blocksOf, countBefore, spanOf } from './blocks'
+import { blocksInView, blocksOf, countBefore, spanOf } from './blocks'
 import { createDropLine, placeAt } from './dropLine'
 import { levelOf } from './fold'
 import { icon } from './icon'
@@ -123,28 +123,39 @@ export function mountBlockMoving(o: {
   // ---- the grip follows the active block, and stays in view along a tall one
   let placing = 0
   const place = (): void => {
-    placing ||= requestAnimationFrame(() => {
+    if (placing || drag || press) return
+    if (grip.hidden && add.hidden && o.active() === null) return
+    placing = requestAnimationFrame(() => {
       placing = 0
       if (drag || press) return
       const blk = o.active()
-      grip.hidden = add.hidden = blk === null
-      if (!blk) return
+      if (!blk) {
+        grip.hidden = add.hidden = true
+        return
+      }
+      // Read all layout metrics before writing styles/hidden to avoid forced synchronous layouts.
       const view = scroll.getBoundingClientRect()
       const box = blk.getBoundingClientRect()
       const left = docEl.getBoundingClientRect().left
+      const padLeft = parseFloat(getComputedStyle(docEl).paddingLeft)
       // A block that was just moved is still sliding: beside where it will be.
       const sliding = parseFloat(getComputedStyle(blk).translate.split(' ')[1] ?? '') || 0
-      const top = Math.max(firstLine(blk) - sliding - 12, Math.min(view.top + 6, box.bottom - sliding - 26))
-      grip.style.top = `${top - view.top + scroll.scrollTop}px`
-      grip.style.left = `${left - view.left}px`
+      const lineMid = firstLine(blk)
       // In a narrow tab a heading's fold chevron has this place; the grip is there while editing.
       const fold = blk.querySelector('button.fold')?.getBoundingClientRect()
-      const wide = grip.offsetWidth
-      grip.hidden = add.hidden = !!fold?.width && fold.left < left + wide
+      const wide = (!grip.hidden && grip.offsetWidth) || (innerWidth <= 760 ? 14 : 16)
+      const hideForFold = !!fold?.width && fold.left < left + wide
+      const top = Math.max(lineMid - sliding - 12, Math.min(view.top + 6, box.bottom - sliding - 26))
+      const room = !fold?.width && padLeft >= 2 * wide
+      grip.hidden = add.hidden = hideForFold
+      if (hideForFold) return
+      const relTop = top - view.top + scroll.scrollTop
+      const relLeft = left - view.left
+      grip.style.top = `${relTop}px`
+      grip.style.left = `${relLeft}px`
       // The + goes right of the grip; under it where a chevron or a narrow margin leaves no room.
-      const room = !fold?.width && parseFloat(getComputedStyle(docEl).paddingLeft) >= 2 * wide
-      add.style.left = `${left - view.left + (room ? wide : 0)}px`
-      add.style.top = `${top - view.top + scroll.scrollTop + (room ? 0 : 24)}px`
+      add.style.left = `${relLeft + (room ? wide : 0)}px`
+      add.style.top = `${relTop + (room ? 0 : 24)}px`
     })
   }
   new MutationObserver(place).observe(docEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
@@ -218,14 +229,27 @@ export function mountBlockMoving(o: {
   }
   /** Every block slides from where `before` had it, the grip and the + with `active`. */
   const slide = (before: Map<HTMLElement, number>, active: HTMLElement): void => {
+    // Batch all layout reads before starting WAAPI animations.
+    const moves: [HTMLElement, number][] = []
     for (const [el, top] of before) {
       if (!el.isConnected || !shown(el)) continue
       const by = top - topOf(el)
       if (Math.min(top - by, top) >= innerHeight || Math.max(top - by, top) <= -innerHeight) continue
+      moves.push([el, by])
+    }
+    for (const [el, by] of moves) {
       for (const each of el === active ? [el, grip, add] : [el]) glide(each, by)
     }
   }
-  const tops = (): Map<HTMLElement, number> => new Map(blocks().map((b) => [b, topOf(b)]))
+  /** Measures only blocks near the viewport (plus any lifted blocks): avoids querying thousands of off-screen blocks. */
+  const tops = (extra?: HTMLElement[]): Map<HTMLElement, number> => {
+    const view = scroll.getBoundingClientRect()
+    const band = new DOMRect(view.left, view.top - innerHeight, view.width, view.height + 2 * innerHeight)
+    const map = new Map<HTMLElement, number>()
+    for (const b of blocksInView(docEl, band)) map.set(b, topOf(b))
+    if (extra) for (const b of extra) if (b.isConnected && !map.has(b)) map.set(b, topOf(b))
+    return map
+  }
 
   const begin = (blk: HTMLElement, startY: number): boolean => {
     const lifted = lift(blk)
@@ -252,7 +276,7 @@ export function mountBlockMoving(o: {
     drag = null
     if (d) {
       cancelAnimationFrame(d.frame)
-      const before = tops()
+      const before = tops(d.moved)
       const lifted = topOf(d.moved[0])
       for (const el of [...d.moved, grip]) el.style.translate = ''
       for (const el of d.moved) el.classList.remove('moving')
@@ -300,7 +324,7 @@ export function mountBlockMoving(o: {
       if (drag || late || order.indexOf(blk) === last) return null
       const lifted = lift(blk)
       if (!lifted) return null
-      const before = tops()
+      const before = tops(lifted.moved)
       const top = topOf(lifted.moved[0])
       const by = direction === 'up' ? -1 : 1
       let placed: HTMLElement | null = null

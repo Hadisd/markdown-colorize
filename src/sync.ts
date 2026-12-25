@@ -10,8 +10,15 @@ function changedSpan(base: string, changed: string): Edit {
 
 /** Separate changed ranges, in offsets into the original text. */
 function editsBetween(base: string, changed: string): Edit[] | null {
-  const parts = diffChars(base, changed, { timeout: 100, maxEditLength: 2000 })
-  return parts ? editsIn(parts) : null
+  const { start, end } = commonEnds(base, changed)
+  const bEnd = base.length - end
+  const cEnd = changed.length - end
+  if (start === bEnd && start === cEnd) return []
+  // Pure insertion or pure deletion needs no character diff.
+  if (start === bEnd || start === cEnd) return [{ from: start, to: bEnd, insert: changed.slice(start, cEnd) }]
+  const parts = diffChars(base.slice(start, bEnd), changed.slice(start, cEnd), { timeout: 100, maxEditLength: 2000 })
+  if (!parts) return null
+  return editsIn(parts).map((e) => ({ from: e.from + start, to: e.to + start, insert: e.insert }))
 }
 
 function editsIn(parts: { value: string; added?: boolean; removed?: boolean }[]): Edit[] {
@@ -37,16 +44,30 @@ function editsIn(parts: { value: string; added?: boolean; removed?: boolean }[])
   return edits
 }
 
+const isSingleLine = (s: string): boolean => {
+  const nl = s.indexOf('\n')
+  return nl < 0 || nl === s.length - 1
+}
+
 /** What turns `before` into `after`, in order, found by line and then cut to the text that differs.
  *  A file too different to compare in time gives one change. */
 export function changesBetween(before: string, after: string): Edit[] {
   if (before === after) return []
-  const whole = changedSpan(before, after)
-  const parts = diffLines(before, after, { timeout: 100 })
+  const { start, end } = commonEnds(before, after)
+  const whole: Edit = { from: start, to: before.length - end, insert: after.slice(start, after.length - end) }
+  // Restrict diffLines to only the lines that actually differ (skips splitting unchanged lines).
+  const from = start === 0 ? 0 : before.lastIndexOf('\n', start - 1) + 1
+  const nl = before.indexOf('\n', before.length - end)
+  const bEnd = nl < 0 ? before.length : nl + 1
+  const aEnd = after.length - (before.length - bEnd)
+  const bSlice = before.slice(from, bEnd)
+  const aSlice = after.slice(from, aEnd)
+  if (isSingleLine(bSlice) && isSingleLine(aSlice)) return [whole]
+  const parts = diffLines(bSlice, aSlice, { timeout: 100 })
   if (!parts) return [whole]
   return editsIn(parts).map((e) => {
-    const span = changedSpan(before.slice(e.from, e.to), e.insert)
-    return { from: e.from + span.from, to: e.from + span.to, insert: span.insert }
+    const span = changedSpan(bSlice.slice(e.from, e.to), e.insert)
+    return { from: from + e.from + span.from, to: from + e.from + span.to, insert: span.insert }
   })
 }
 

@@ -1,4 +1,4 @@
-import { countBefore, shownBlocks, spanOf } from './blocks'
+import { blockAt, firstShownBlockBelow, spanOf } from './blocks'
 import { fingerprintText } from './fingerprint'
 import { layOutAround } from './layOutLater'
 import type { Location } from './locate'
@@ -44,8 +44,7 @@ export function trackReadingPosition(options: {
   let writing = Promise.resolve()
   const capture = (): ReadingPosition => {
     const top = scroll.getBoundingClientRect().top
-    const list = shownBlocks(content)
-    const block = list[countBefore(list, (b) => b.getBoundingClientRect().bottom > top)] ?? list.at(-1)
+    const block = firstShownBlockBelow(content, top)
     return { top: scroll.scrollTop, from: (block && spanOf(block).from) || 0, offset: block ? block.getBoundingClientRect().top - top : 0 }
   }
   const save = (): void => {
@@ -58,7 +57,8 @@ export function trackReadingPosition(options: {
   }
   const restore = (): void => {
     if (!restoring || !anchor || disposed || scroll.clientHeight === 0) return
-    const block = shownBlocks(content).find((b) => spanOf(b).from === anchor!.from)
+    const found = blockAt(content, anchor.from, true)
+    const block = found && !found.classList.contains('fold-hidden') && spanOf(found).from === anchor.from ? found : undefined
     if (block) layOutAround(block)
     const target = block
       ? scroll.scrollTop + block.getBoundingClientRect().top - scroll.getBoundingClientRect().top - anchor.offset

@@ -48,14 +48,14 @@ export function mountTableEditing(o: {
   /** Runs `close` now, or once the mouse button is released: leaving a table moves the page. */
   whenReleased: (close: () => void) => void
   text: () => string
-  /** Replaces the file's text (and saves it). */
-  write: (next: string) => void
+  /** Replaces the file's text (and saves it). `pre`, `piece` and `post` split `next` for fast line-ending saves. */
+  write: (next: string, pre?: string, piece?: string, post?: string) => void
   /** One undo step from `before` to `after`. */
   record: (before: string, after: string) => void
   /** The HTML of a block of Markdown. */
   render: (markdown: string) => string
-  /** After a table or a cell was drawn again, and when a table is left: images, the outline, find. */
-  rendered: () => void
+  /** After a table or a cell was drawn again, and when a table is left (`finished`): images, the outline, find. */
+  rendered: (finished?: boolean) => void
   /** Edit the whole block as Markdown. */
   editMarkdown: (blk: HTMLElement) => void
   /** Undo the last step of the page. */
@@ -96,8 +96,10 @@ export function mountTableEditing(o: {
   const store = (): void => {
     if (!s) return
     const text = o.text()
+    const pre = text.slice(0, s.from)
+    const post = text.slice(s.from + s.length)
     const markdown = serializeTable(s.table)
-    o.write(text.slice(0, s.from) + markdown + text.slice(s.from + s.length))
+    o.write(pre + markdown + post, pre, markdown, post)
     s.length = markdown.length
   }
 
@@ -110,7 +112,7 @@ export function mountTableEditing(o: {
   }
 
   /** Shows the cell being edited, or all of a table that has other rows and columns now, as the page does. */
-  const redraw = (session: Session): void => {
+  const redraw = (session: Session, finished = false): void => {
     const { cell, reshaped } = session
     if (cell || reshaped) {
       const fresh = reshaped ? undefined : drawnCell(session)
@@ -121,7 +123,7 @@ export function mountTableEditing(o: {
       session.cell = null
       session.reshaped = false
     }
-    o.rendered()
+    o.rendered(finished)
   }
 
   /** Puts the cursor in (row, col). */
@@ -171,10 +173,12 @@ export function mountTableEditing(o: {
     shiftBlocksAfter(session.blk, delta)
     if (session.blk.isConnected) {
       const hadFocus = session.blk.contains(document.activeElement)
-      redraw(session)
+      redraw(session, true)
       if (hadFocus) {
         session.blk.focus() // Enter and Esc keep you in the keyboard flow
       }
+    } else {
+      o.rendered(true)
     }
   }
 

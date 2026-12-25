@@ -30,6 +30,17 @@ export function mountLinks(o: {
         .catch(() => o.say(`Orca could not open ${name}`))
     }
   }
+  const copyTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>()
+  const flashCopy = (button: HTMLButtonElement, label: string): void => {
+    clearTimeout(copyTimers.get(button))
+    button.textContent = label
+    copyTimers.set(
+      button,
+      setTimeout(() => {
+        button.textContent = 'Copy'
+      }, 1200)
+    )
+  }
   document.addEventListener('click', (event) => {
     const target = event.target as HTMLElement
     const copy = target.closest<HTMLButtonElement>('.copy')
@@ -38,13 +49,8 @@ export function mountLinks(o: {
       const code = block?.querySelector('[data-src]')?.getAttribute('data-src') ?? block?.querySelector('code')?.textContent ?? ''
       navigator.clipboard
         ?.writeText(code)
-        .then(() => {
-          copy.textContent = 'Copied'
-          setTimeout(() => (copy.textContent = 'Copy'), 1200)
-        })
-        .catch(() => {
-          copy.textContent = 'Blocked'
-        })
+        .then(() => flashCopy(copy, 'Copied'))
+        .catch(() => flashCopy(copy, 'Blocked'))
       return
     }
     const link = target.closest<HTMLElement>('[data-href]')

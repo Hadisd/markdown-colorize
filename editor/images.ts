@@ -345,7 +345,21 @@ const pictureFor = (placeholder: HTMLElement, url: string, fills: boolean): { el
  *  redraw of the page), pictures already shown are asked for again too, so one rewritten on disk
  *  appears even though a redraw keeps the blocks that did not change. */
 export function showImages(root: HTMLElement, loader: ImageLoader, recheck = false): void {
-  loader.retain(Array.from(root.querySelectorAll<HTMLElement>('[data-img]'), (node) => node.dataset.img ?? ''))
+  // Fast check using live class collections: avoids scanning thousands of blocks on text-only documents.
+  const hasAny =
+    root.getElementsByClassName('img-ph').length > 0 ||
+    root.getElementsByClassName('badge').length > 0 ||
+    root.getElementsByClassName('md-img').length > 0
+  if (!hasAny) {
+    loader.retain([])
+    return
+  }
+  const nodes = root.querySelectorAll<HTMLElement>('[data-img]')
+  if (nodes.length === 0) {
+    loader.retain([])
+    return
+  }
+  loader.retain(Array.from(nodes, (node) => node.dataset.img ?? ''))
   // A block restored after editing can hold an older URL for an image that was reloaded meanwhile.
   for (const img of root.querySelectorAll<HTMLImageElement>('img.md-img[data-img]')) {
     const src = img.dataset.img ?? ''
@@ -389,6 +403,9 @@ export function showImages(root: HTMLElement, loader: ImageLoader, recheck = fal
         if (shown.img.getAttribute('src') !== url) {
           shown.img.src = url
         }
+        const fill = loader.fills(src) && !placeholder.dataset.w && !placeholder.dataset.h
+        shown.img.classList.toggle('fill', fill)
+        if (shown.el !== shown.img) shown.el.classList.toggle('fill', fill)
       } else if (url) {
         const picture = pictureFor(placeholder, url, loader.fills(src))
         shown.el.replaceWith(picture.el)

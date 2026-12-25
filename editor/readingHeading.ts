@@ -1,5 +1,6 @@
 // The heading you are reading, marked in the outline, and jumps to a heading or a note.
 import { countBefore } from './blocks'
+import { layOutAround } from './layOutLater'
 import { ANCHOR_PREFIX } from './vendor/render.js'
 
 export function trackHeading(o: {
@@ -59,18 +60,26 @@ export function trackHeading(o: {
     update()
   })
 
-  /** Scrolls to the heading or note `id` names. */
+  /** Scrolls to the heading or note `id` names (or the top of the page when empty). */
   const goTo = (id: string): void => {
+    o.beforeJump() // the block being edited closes first: that can move the heading
+    if (id === '') {
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+      scroll.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' })
+      picked = null
+      update()
+      return
+    }
     try {
       id = decodeURIComponent(id)
     } catch {
       // a bare % (#100%): the id as written
     }
-    o.beforeJump() // the block being edited closes first: that can move the heading
     // As on GitHub, #Install also finds #install.
     const target = document.getElementById(ANCHOR_PREFIX + id) ?? document.getElementById(ANCHOR_PREFIX + id.toLowerCase())
     if (!target) return
     o.reveal(target)
+    layOutAround(target)
     // Jump there to learn how far it can scroll, then go back and glide.
     const from = scroll.scrollTop
     target.scrollIntoView({ block: 'start' })

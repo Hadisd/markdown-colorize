@@ -25,7 +25,7 @@ const imagesIn = (files: Iterable<File> | undefined): File[] => Array.from(files
 export function pastedImages(text: string, files: File[]): File[] {
   const images = imagesIn(files)
   const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '')
-  return lines.every((line) => images.some((f) => line.trim().endsWith(f.name))) ? images : []
+  return lines.every((line) => images.some((f) => f.name !== '' && line.trim().endsWith(f.name))) ? images : []
 }
 
 /** The name to save under, and the alt text. A picture that was copied, not a file, has no name of its own. */
@@ -61,6 +61,16 @@ export function usualFolder(sources: string[]): string | null {
   return best
 }
 
+const bytesToBase64 = (bytes: Uint8Array): string => {
+  // Chunk to stay well below engine call-stack argument limits (instead of spreading 48k args at once).
+  const CHUNK = 8192
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+  }
+  return btoa(binary)
+}
+
 /** Sends the bytes in parts, a few at a time. Exported for tests. */
 export async function sendParts(send: Request, id: string, bytes: Uint8Array, progress: (done: number) => void = () => {}): Promise<void> {
   let next = 0
@@ -70,7 +80,7 @@ export async function sendParts(send: Request, id: string, bytes: Uint8Array, pr
       const offset = next
       next += PART_BYTES
       const part = bytes.subarray(offset, offset + PART_BYTES)
-      const answer = (await send('colorize.saveImage', { id, size: bytes.length, offset, data: btoa(String.fromCharCode(...part)) })) as { status?: unknown } | null
+      const answer = (await send('colorize.saveImage', { id, size: bytes.length, offset, data: bytesToBase64(part) })) as { status?: unknown } | null
       if (answer?.status !== 'more') {
         next = bytes.length // the other lanes stop too
         throw new Error('refused')

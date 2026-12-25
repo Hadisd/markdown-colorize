@@ -23,16 +23,22 @@ export function mountAppearance(o: {
   let themeIcon = '' // the theme shown now
   let lastLook = ''
   let { orcaFont } = o
+  const setVar = (root: HTMLElement, name: string, value: string): void => {
+    if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value)
+  }
+  const classObserver = new MutationObserver(() => applyPrefs())
   const applyPrefs = (): void => {
     const root = document.documentElement
     root.classList.toggle('vivid', prefs.vivid)
-    root.style.setProperty('--md-width', prefs.wide ? 'none' : '820px')
+    setVar(root, '--md-width', prefs.wide ? 'none' : '820px')
     widthBtn.setAttribute('aria-pressed', String(!prefs.wide))
     // Orca stamps `light` or `dark` on <html>; "Auto" copies it, "Dark" and "Light" ignore it.
     const shown = prefs.mode === 'auto' ? (root.classList.contains('light') ? 'light' : 'dark') : prefs.mode
     root.classList.toggle('mode-light', shown === 'light')
     root.classList.toggle('force-dark', prefs.mode === 'dark')
     root.classList.toggle('force-light', prefs.mode === 'light')
+    // Discard class mutations made by applyPrefs itself so the observer does not re-run immediately.
+    classObserver.takeRecords()
     if (themeIcon !== shown) {
       themeIcon = shown
       const next = shown === 'dark' ? 'light' : 'dark'
@@ -40,20 +46,24 @@ export function mountAppearance(o: {
       themeBtn.title = `Switch to the ${next} theme`
       themeBtn.setAttribute('aria-label', `Switch to the ${next} theme`)
     }
-    root.style.setProperty('--md-size', `${prefs.fontSize}px`)
-    root.style.setProperty(
+    setVar(root, '--md-size', `${prefs.fontSize}px`)
+    setVar(
+      root,
       '--md-text-font',
       fontStack(prefs.textFont, 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif')
     )
-    root.style.setProperty(
+    setVar(
+      root,
       '--md-code-font',
       fontStack(prefs.codeFont, orcaFont || 'ui-monospace, "SF Mono", Menlo, Consolas, monospace')
     )
-    const computed = getComputedStyle(root)
-    const look = [prefs.mode, prefs.vivid, shown, prefs.textFont, prefs.fontSize, computed.backgroundColor, computed.color].join('|')
-    if (look !== lastLook) {
-      lastLook = look
-      void renderDiagrams(docEl, true) // diagrams take their colors from the page, so they redraw with it
+    if (docEl.getElementsByClassName('diagram').length > 0 || lastLook === '') {
+      const computed = getComputedStyle(root)
+      const look = [prefs.mode, prefs.vivid, shown, prefs.textFont, prefs.fontSize, computed.backgroundColor, computed.color].join('|')
+      if (look !== lastLook) {
+        lastLook = look
+        void renderDiagrams(docEl, true) // diagrams take their colors from the page, so they redraw with it
+      }
     }
     outline.hidden = !prefs.outline
     o.outlineShown()
@@ -88,7 +98,7 @@ export function mountAppearance(o: {
   applyPrefs()
   // Orca switching its theme (or rewriting <html>'s classes) must not undo "Auto", "Dark" or "Light".
   orca.on('theme', () => applyPrefs())
-  new MutationObserver(() => applyPrefs()).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+  classObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
   try {
     orca.on('editor.typography.changed', (type) => {
       orcaFont = fontOf(type)

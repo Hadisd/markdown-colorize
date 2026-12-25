@@ -28,6 +28,8 @@ export const safeUrl = (url: string): string | null => {
 // (editor/images.ts) asks the plugin's worker for. Badges whose address says what they show are
 // drawn as pills straight away.
 
+const REMOTE_URL = /^(?:https?:)?\/\//i
+const SHIELDS_HOST = /^(?:https?:)?\/\/(?:[^/?#]*\.)?shields\.io\//i
 const BADGE_HOST =
   /shields\.io|badgen\.net|badge\.fury\.io|codecov\.io|coveralls\.io|travis-ci\.(?:com|org)|circleci\.com|app\.codacy\.com|\/badge[./?]|\/badge\.svg|badge\.svg/i
 
@@ -105,18 +107,22 @@ const loadAttrs = (alt: string, src: string, size: { width?: string; height?: st
 }
 
 export const imageHtml = (alt: string, src: string, size: { width?: string; height?: string } = {}): string => {
+  const trimmed = src.trim()
   // Pictures embedded in the Markdown (data: URIs) are drawn at once. The pattern keeps this to
   // base64 image data, so nothing else can ride in through `src`.
-  if (/^data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(src.trim())) {
+  if (
+    (trimmed.charCodeAt(0) === 100 || trimmed.charCodeAt(0) === 68) &&
+    /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml|avif|apng|bmp|x-icon);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+  ) {
     const w = size.width && IMG_SIZE.test(size.width.trim()) ? size.width.trim().replace(/px$/, '') : ''
     const h = size.height && IMG_SIZE.test(size.height.trim()) ? size.height.trim().replace(/px$/, '') : ''
     const dims = w ? ` width="${w}"${h ? ` height="${h}"` : ''}` : h ? ` style="height:${/\d$/.test(h) ? `${h}px` : h}"` : ''
-    const img = `<img class="md-img" src="${src.trim()}" alt="${escapeHtml(alt)}"${dims}>`
+    const img = `<img class="md-img" src="${trimmed}" alt="${escapeHtml(alt)}"${dims}>`
     // The alt text as a caption below; editor/images.ts draws loaded images the same way.
     return alt.trim() ? `<span class="md-fig">${img}<span class="md-cap">${escapeHtml(alt.trim())}</span></span>` : img
   }
-  if (BADGE_HOST.test(src)) {
-    const fixed = staticBadge(src)
+  if (REMOTE_URL.test(trimmed) && BADGE_HOST.test(trimmed)) {
+    const fixed = SHIELDS_HOST.test(trimmed) ? staticBadge(trimmed) : null
     if (fixed) {
       return fixed
     }
@@ -143,7 +149,7 @@ const cleanTag = (raw: string): string => {
   if (closing) {
     return VOID_TAGS.has(name) ? '' : `</${name}>`
   }
-  const attrs: Record<string, string> = {}
+  const attrs: Record<string, string> = Object.create(null)
   for (const a of rest.matchAll(/([a-zA-Z][\w:-]*)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
     const key = a[1].toLowerCase()
     if (SAFE_ATTRS.has(key) && !(key in attrs)) {
@@ -179,7 +185,7 @@ const cleanTag = (raw: string): string => {
 
 export const cleanHtml = (raw: string): string =>
   raw
-    .split(/(<!--[\s\S]*?-->|<\/?[a-zA-Z][^>]*>)/)
+    .split(/(<!--[\s\S]*?-->|<\/?[a-zA-Z](?:"[^"]*"|'[^']*'|[^>"'])*>)/)
     .map((part, i) => {
       if (i % 2 === 0) {
         return part.replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -193,7 +199,8 @@ const CONTAINER_TAGS = new Set([...SAFE_TAGS].filter((t) => !VOID_TAGS.has(t)))
 /** How many elements a piece of raw HTML leaves open (negative when it closes more). */
 export const openTags = (html: string): number => {
   let depth = 0
-  for (const m of html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<(\/?)([a-zA-Z][\w-]*)\b[^>]*?(\/?)>/g)) {
+  const cleaned = html.includes('<!--') ? html.replace(/<!--[\s\S]*?-->/g, '') : html
+  for (const m of cleaned.matchAll(/<(\/?)([a-zA-Z][\w-]*)\b(?:"[^"]*"|'[^']*'|[^>"'/]|\/(?!>))*(\/?)>/g)) {
     if (CONTAINER_TAGS.has(m[2].toLowerCase()) && !m[3]) {
       depth += m[1] ? -1 : 1
     }

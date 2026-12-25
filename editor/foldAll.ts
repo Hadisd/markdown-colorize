@@ -1,5 +1,5 @@
 // The Fold all button: it folds every section or, once something is folded, opens them all.
-import { countBefore, previousBlock, shownBlocks } from './blocks'
+import { firstShownBlockBelow, previousBlock } from './blocks'
 import { icon } from './icon'
 
 const FOLD_ICONS = {
@@ -16,8 +16,7 @@ export function mountFoldAll(o: { button: HTMLButtonElement; scroll: HTMLElement
   button.addEventListener('click', () => {
     // Keep the place you are reading: the block at the top, or after Fold all the heading it is under.
     const top = scroll.getBoundingClientRect().top
-    const list = shownBlocks(docEl)
-    const anchor = list[countBefore(list, (b) => b.getBoundingClientRect().bottom > top)]
+    const anchor = firstShownBlockBelow(docEl, top)
     const offset = anchor ? anchor.getBoundingClientRect().top - top : 0
     o.setAll(next === 'fold')
     let target: Element | null = anchor ?? null

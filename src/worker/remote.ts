@@ -25,8 +25,8 @@ for (const [address, prefix] of [
   BLOCKED.addSubnet(address, prefix, 'ipv4')
 }
 for (const [address, prefix] of [
-  ['::', 128], ['::1', 128], ['64:ff9b::', 96], ['100::', 64], ['2001:db8::', 32],
-  ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]
+  ['::', 96], ['::1', 128], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001:db8::', 32],
+  ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]
 ] as const) {
   BLOCKED.addSubnet(address, prefix, 'ipv6')
 }
@@ -111,13 +111,17 @@ export function downloadImage(
         return
       }
       const client = parsed.protocol === 'https:' ? https : http
-      active = client.get(
+      const req = client.get(
         parsed,
         { lookup: guardedLookup(allowed) as never, headers: { accept: 'image/*', 'user-agent': 'markdown-colorize' } },
         (response) => {
           const status = response.statusCode ?? 0
           if (status >= 300 && status < 400 && response.headers.location) {
-            response.resume()
+            // Drop this redirect request completely so a late socket error cannot abort the next hop.
+            req.removeAllListeners('error')
+            req.on('error', () => {})
+            response.destroy()
+            req.destroy()
             if (redirectsLeft <= 0) {
               fail(new Error('Too many redirects.'))
               return
@@ -138,14 +142,15 @@ export function downloadImage(
             return
           }
           const type = String(response.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase()
-          const mime = type.startsWith('image/') ? type : imageMime(parsed.pathname)
+          const genericType = type === '' || type === 'application/octet-stream' || type === 'binary/octet-stream'
+          const mime = type.startsWith('image/') ? type : genericType ? imageMime(parsed.pathname) : null
           if (!mime) {
             response.resume()
             fail(new Error('Not an image.'))
             return
           }
           if (Number(response.headers['content-length']) > maxBytes) {
-            response.resume()
+            response.destroy()
             fail(new Error('Image is too large.'))
             return
           }
@@ -154,6 +159,7 @@ export function downloadImage(
           response.on('data', (chunk: Buffer) => {
             received += chunk.length
             if (received > maxBytes) {
+              response.destroy()
               fail(new Error('Image is too large.'))
               return
             }
@@ -167,7 +173,8 @@ export function downloadImage(
           response.on('error', fail)
         }
       )
-      active.on('error', fail)
+      active = req
+      req.on('error', fail)
     }
 
     attempt(url, maxRedirects)
@@ -209,9 +216,12 @@ export function createRemoteCache({
     get(url) {
       const hit = cache.get(url)
       if (hit && now() - hit.at < ttlMs) {
+        cache.delete(url)
+        cache.set(url, hit) // promote as most recently used
         return hit.image
       }
       const entry: Entry = { at: now(), image: download(url), size: 0 }
+      cache.delete(url)
       cache.set(url, entry)
       entry.image.then(
         (image) => {

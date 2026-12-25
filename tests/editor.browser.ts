@@ -162,6 +162,14 @@ function findAfterDraw() {
   input.dispatchEvent(new Event('input'))
   const count = () => row.querySelector('.count')!.textContent
   equal(count(), '1 / 2', 'matches')
+  // Hidden heading anchor "#" must not match Find.
+  view.draw('# Heading\n\nBody text\n')
+  input.value = '#'
+  input.dispatchEvent(new Event('input'))
+  equal(count(), 'No results', 'hidden heading anchor does not match #')
+  input.value = 'Heading'
+  input.dispatchEvent(new Event('input'))
+  equal(count(), '1 / 1', 'heading text still matches')
   view.draw('')
   equal([count(), docEl.querySelectorAll('.blk-empty').length], ['No results', 1], 'an emptied file')
   row.remove()

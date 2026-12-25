@@ -131,3 +131,11 @@ test('what is written is still the same table to the Markdown parser', () => {
   assert.match(html, /<td align="center">a \| b<\/td>/)
   assert.match(html, /<strong>Rust<\/strong>/)
 })
+
+test('a cell ending with an escaped backslash before its trailing pipe stays a valid table', () => {
+  const source = '| a\\\\|\n|---|\n| b |'
+  const parsed = parseTable(source)
+  assert.ok(parsed)
+  assert.deepEqual(parsed.rows.map((r) => r.cells), [['a\\\\'], ['b']])
+  assert.equal(serializeTable(parsed), source)
+})

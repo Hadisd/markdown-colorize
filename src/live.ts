@@ -105,7 +105,7 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
   /** Undo and redo go on to the page's history when this block has none of its own left. */
   const pageHistory = (event: KeyboardEvent, view: EditorView): boolean => {
     const key = event.key.toLowerCase()
-    if (!options.onHistory || !(event.ctrlKey || event.metaKey) || event.altKey || (key !== 'z' && key !== 'y')) {
+    if (event.isComposing || !options.onHistory || !(event.ctrlKey || event.metaKey) || event.altKey || (key !== 'z' && key !== 'y')) {
       return false
     }
     const kind = key === 'y' || event.shiftKey ? 'redo' : 'undo'

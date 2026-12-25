@@ -7,7 +7,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { renderBlocks } from '../src/render.ts'
-import { fingerprintText, textSize } from '../editor/fingerprint.ts'
+import { fingerprintText, textFingerprint, textSize } from '../editor/fingerprint.ts'
 import { createImageLoader, svgFillsWidth } from '../editor/images.ts'
 import { createImageService, type ImageAnswer } from '../src/worker/main.ts'
 import { CHUNK_BYTES } from '../src/worker/local.ts'
@@ -53,6 +53,19 @@ test('render: HTML that wraps blocks stays one element, as on GitHub', () => {
 test('fingerprint ignores line endings and a byte order mark', () => {
   assert.deepEqual(fingerprintText('\uFEFFa\r\nb\r\n'), fingerprintText('a\nb\n'))
   assert.notDeepEqual(fingerprintText('a\nb\n'), fingerprintText('a\nc\n'))
+  // Single-pass textFingerprint matches reference TextEncoder + regex normalization on Unicode & surrogates.
+  const samples = [
+    '', '\uFEFF', 'hello\r\nworld\rline3\n', 'café naïve 日本語 한국어 🌊🚀',
+    '\uFEFFa\uD800b\uDC00c\r\n🌊\r', 'x'.repeat(500) + '—' + '👍'
+  ]
+  for (const s of samples) {
+    const norm = s.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+    const wantBytes = new TextEncoder().encode(norm).length
+    const wantLines = (norm.match(/\n/g) ?? []).length
+    const got = textFingerprint(s)
+    assert.deepEqual({ length: got.length, bytes: got.bytes, lines: got.lines }, { length: norm.length, bytes: wantBytes, lines: wantLines }, JSON.stringify(s))
+    assert.deepEqual(textSize(s), { bytes: wantBytes, lines: wantLines })
+  }
 })
 
 /** A workspace with a document, an image bigger than one chunk, and things that must not be read. */
@@ -423,7 +436,7 @@ test('worker: an image request does not ask Orca which workspace is focused', as
 })
 
 test('remote: only public addresses', () => {
-  for (const a of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '192.168.1.1', '172.20.0.1', '100.64.0.1', '0.0.0.0', '::1', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '::ffff:7f00:1', 'localhost']) {
+  for (const a of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '192.168.1.1', '172.20.0.1', '100.64.0.1', '0.0.0.0', '::1', '::127.0.0.1', '64:ff9b:1::1', '2002:7f00:1::', 'fec0::1', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '::ffff:7f00:1', 'localhost']) {
     assert.equal(isPublicAddress(a), false, a)
   }
   for (const a of ['8.8.8.8', '1.1.1.1', '::ffff:8.8.8.8', '2606:4700::1111']) {
@@ -440,9 +453,12 @@ test('remote: downloads images, refuses the local network, follows redirects and
     } else if (req.url === '/moved') {
       res.writeHead(302, { location: '/a.png' })
       res.end()
-    } else if (req.url === '/page') {
+    } else if (req.url === '/page' || req.url === '/fake.png') {
       res.writeHead(200, { 'content-type': 'text/html' })
       res.end('<html>')
+    } else if (req.url === '/octet.png') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream' })
+      res.end(png)
     } else {
       res.writeHead(200, { 'content-type': 'image/png' })
       res.end(Buffer.alloc(5000))
@@ -460,8 +476,10 @@ test('remote: downloads images, refuses the local network, follows redirects and
     assert.equal(image.mime, 'image/png')
     assert.equal(image.etag, 'remote:"v1"')
     assert.equal((await downloadImage(`${base}/moved`, anyAddress)).mime, 'image/png')
+    assert.equal((await downloadImage(`${base}/octet.png`, anyAddress)).mime, 'image/png')
     await assert.rejects(downloadImage(`${base}/moved`, { ...anyAddress, maxRedirects: 0 }), /Too many redirects/)
     await assert.rejects(downloadImage(`${base}/page`, anyAddress), /Not an image/)
+    await assert.rejects(downloadImage(`${base}/fake.png`, anyAddress), /Not an image/)
     await assert.rejects(downloadImage(`${base}/big`, { ...anyAddress, maxBytes: 1000 }), /too large/)
     await assert.rejects(downloadImage('file:///etc/passwd'), /Only http and https/)
   } finally {

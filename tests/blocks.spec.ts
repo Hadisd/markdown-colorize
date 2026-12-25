@@ -419,3 +419,94 @@ test('of two definitions with one label the first counts, and a label can hold a
   assert.doesNotMatch(html, /second/)
   assert.match(html, /href="\/escaped"/)
 })
+
+test('footnotes: empty fences, multi-backtick code, 1-char word before [^1]:, and non-ASCII labels', () => {
+  // Empty fenced code block must not swallow subsequent footnotes.
+  const afterEmptyFence = html('```\n```\n\nText[^1].\n\n[^1]: Real note.\n')
+  assert.match(afterEmptyFence, /class="fn-ref"/)
+  assert.match(afterEmptyFence, /class="fn-def"/)
+  // Multi-backtick inline code containing [^a] is ignored by footnote scanning.
+  assert.doesNotMatch(html('`` `[^a]` ``\n\n[^a]: Unused\n'), /class="fn-ref"/)
+  // A 1-char word before [^1]: inside a paragraph must NOT split the paragraph into a footnote definition.
+  const midSentence = renderBlocks('A[^1]: it works!\n\n[^1]: Actual note.\n')
+  assert.equal(midSentence.blocks.length, 2)
+  assert.match(midSentence.blocks[0].html, /^<p>A<sup class="fn-ref"[^>]*>.*<\/sup>: it works!<\/p>\n$/)
+  assert.match(midSentence.blocks[1].html, /Actual note/)
+  // Non-ASCII footnote labels must get distinct ids (not collide on "_").
+  const korean = html('One[^각주] and two[^메모].\n\n[^각주]: First.\n[^메모]: Second.\n')
+  assert.match(korean, /id="user-content-fn-각주"/)
+  assert.match(korean, /id="user-content-fn-메모"/)
+})
+
+test('local paths with /badge/ stay local images, and quoted > inside HTML tags stays valid', () => {
+  const localBadge = html('![Logo](images/badge/my-cool-logo.png) ![](assets/badge.svg)')
+  assert.match(localBadge, /class="img-ph" data-img="images\/badge\/my-cool-logo\.png"/)
+  assert.match(localBadge, /class="img-ph" data-img="assets\/badge\.svg"/)
+  assert.doesNotMatch(localBadge, /class="badge"/)
+  assert.match(html('<img alt="a > b" src="pic.png">'), /data-img="pic\.png" data-alt="a &gt; b"/)
+  assert.match(html('<a href="https://example.com" title="x > y">link</a>'), /title="x &gt; y"/)
+  assert.match(html('![](data:image/avif;base64,AAAA)'), /<img class="md-img" src="data:image\/avif;base64,AAAA"/)
+})
+
+test('incremental block rendering matches a cold render across adversarial edits', () => {
+  const cold = (src: string, metaOnly = false) => {
+    // Force full lexing by rendering a tiny unrelated document first so the incremental snapshot misses.
+    renderBlocks('---\nx: 1\n---\n\nreset', { metaOnly: true })
+    return renderBlocks(src, { metaOnly })
+  }
+  const chunks = [
+    '# Title',
+    'Intro paragraph with [ref][r1] and **bold**.',
+    '```python\n# comment\ndef f(x):\n    return x + 1\n```',
+    '- item one\n- item two',
+    '## Section A',
+    '> quote with *em*',
+    '<div align="center">\n\n**Centered**\n\n</div>',
+    '| a | b |\n| - | - |\n| 1 | 2 |',
+    '## Section B',
+    'Math $x + y$ and :rocket: and ==mark==.',
+    'Note[^n1] here.',
+    '[^n1]: Footnote body.',
+    '[r1]: https://example.com/1',
+    'Closing paragraph.'
+  ]
+  const mutations = [
+    'Edited paragraph text.',
+    '## Renamed Heading',
+    '```js\n// unclosed fence',
+    '- new list item',
+    '<div>',
+    '</div>',
+    '---\ntitle: front\n---',
+    '$$\nx^2 + y^2\n$$',
+    '[r1]: https://example.com/changed',
+    '[^n2]: Another note.',
+    '    indented code block',
+    ''
+  ]
+  let state = [...chunks]
+  let seed = 42
+  const next = (n: number) => (seed = (seed * 1664525 + 1013904223) % 4294967296) % n
+  let doc = state.join('\n\n') + '\n'
+  renderBlocks(doc)
+  for (let i = 0; i < 120; i++) {
+    const idx = next(state.length)
+    const op = next(4)
+    const prevDoc = doc
+    if (op === 0) state[idx] = mutations[next(mutations.length)]
+    else if (op === 1) state.splice(idx, 0, mutations[next(mutations.length)])
+    else if (op === 2 && state.length > 3) state.splice(idx, 1)
+    else state[idx] = chunks[next(chunks.length)]
+    const sep = next(5) === 0 ? '\n' : '\n\n'
+    doc = state.filter((s) => s !== '').join(sep) + '\n'
+    // Warm up snapshot with prevDoc, then incrementally render doc:
+    renderBlocks(prevDoc)
+    const incFull = renderBlocks(doc)
+    const refFull = cold(doc)
+    assert.deepEqual(incFull, refFull, `full edit ${i}`)
+    renderBlocks(prevDoc)
+    const incMeta = renderBlocks(doc, { metaOnly: true })
+    const refMeta = cold(doc, true)
+    assert.deepEqual(incMeta, refMeta, `meta edit ${i}`)
+  }
+})

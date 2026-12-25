@@ -12,13 +12,19 @@ const loadMermaid = () => (library ??= import('./vendor/mermaid.js').then((m) =>
 
 type Rgb = [number, number, number]
 
-const canvas = document.createElement('canvas')
-canvas.width = canvas.height = 1
-const ctx = canvas.getContext('2d', { willReadFrequently: true })
+let ctx: CanvasRenderingContext2D | null | undefined
 
 /** Any CSS color (hex, hsl, oklch, color-mix) as [r, g, b], by painting one pixel. */
 const toRgb = (css: string, fallback: Rgb): Rgb => {
-  if (!ctx || css.trim() === '') {
+  if (css.trim() === '') {
+    return fallback
+  }
+  if (ctx === undefined) {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    ctx = canvas.getContext('2d', { willReadFrequently: true })
+  }
+  if (!ctx) {
     return fallback
   }
   ctx.clearRect(0, 0, 1, 1)
@@ -76,6 +82,7 @@ const themeVariables = (): Record<string, unknown> => {
 const errorNote = (what: string, error: unknown): HTMLElement =>
   el('div', { class: 'diagram-error' }, `${what}: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`)
 
+const MAX_DRAWN = 200
 let run = 0
 // Drawn SVG by diagram source. Clicking a block redraws the page around it; without this every
 // diagram would go through Mermaid again on each click, which is what made editing feel slow.
@@ -86,9 +93,19 @@ const drawn = new Map<string, string>()
  * still going. `restyle` (the colors or fonts changed) throws away every drawing and starts again.
  */
 export async function renderDiagrams(root: HTMLElement, restyle = false): Promise<void> {
-  const all = Array.from(root.querySelectorAll<HTMLElement>('.diagram[data-src]'))
   if (restyle) {
     drawn.clear()
+  }
+  const live = root.getElementsByClassName('diagram')
+  if (live.length === 0) {
+    return
+  }
+  const all: HTMLElement[] = []
+  for (let i = 0; i < live.length; i++) {
+    const node = live[i] as HTMLElement
+    if (node.hasAttribute('data-src')) all.push(node)
+  }
+  if (restyle) {
     // Old drawings stay on screen until redrawn, but are marked stale, so a later call that
     // cancels this one still redraws them.
     all.forEach((b) => b.classList.add('stale'))
@@ -98,8 +115,11 @@ export async function renderDiagrams(root: HTMLElement, restyle = false): Promis
   // Ones drawn before, under these colors, come straight from the cache.
   const blocks: HTMLElement[] = []
   for (const block of all) {
-    const svg = drawn.get(block.getAttribute('data-src') ?? '')
+    const src = block.getAttribute('data-src') ?? ''
+    const svg = drawn.get(src)
     if (svg !== undefined && !fresh(block)) {
+      drawn.delete(src)
+      drawn.set(src, svg) // promote in LRU
       block.innerHTML = svg
       block.classList.add('drawn')
       block.classList.remove('failed', 'stale')
@@ -134,8 +154,9 @@ export async function renderDiagrams(root: HTMLElement, restyle = false): Promis
         if (mine !== run) {
           return
         }
-        if (drawn.size > 200) {
-          drawn.clear() // old versions of a diagram you kept editing
+        drawn.delete(source)
+        if (drawn.size >= MAX_DRAWN) {
+          drawn.delete(drawn.keys().next().value!) // evict oldest rather than wiping the whole cache
         }
         drawn.set(source, svg)
         block.innerHTML = svg
@@ -154,6 +175,9 @@ export async function renderDiagrams(root: HTMLElement, restyle = false): Promis
       }
     }
   } catch (error) {
+    if (mine !== run) {
+      return
+    }
     // The library would not load or start: say so above the source, which stays visible.
     for (const block of blocks) {
       if (!block.querySelector('.diagram-error')) {

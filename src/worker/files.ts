@@ -23,31 +23,39 @@ export function createFileIndex({ maxEntries = 60_000, ttlMs = 10_000, now = Dat
   }
 }
 
+const WALK_CONCURRENCY = 16
+
 async function walk(root: string, maxEntries: number): Promise<string[]> {
   const files: string[] = []
-  const queue = [root]
+  let level = [root]
   let seen = 0
-  for (let i = 0; i < queue.length && seen < maxEntries; i++) {
-    let entries
-    try {
-      entries = await readdir(queue[i], { withFileTypes: true })
-    } catch {
-      continue
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name))
-    for (const entry of entries) {
-      if (++seen > maxEntries) {
-        break
-      }
-      const full = path.join(queue[i], entry.name)
-      if (entry.isDirectory()) {
-        if (!SKIPPED.has(entry.name.toLowerCase())) {
-          queue.push(full)
+  // Walk level-by-level in bounded parallel batches: keeps deterministic BFS order while avoiding serial I/O stalls.
+  while (level.length > 0 && seen < maxEntries) {
+    const nextLevel: string[] = []
+    for (let i = 0; i < level.length && seen < maxEntries; i += WALK_CONCURRENCY) {
+      const batch = level.slice(i, i + WALK_CONCURRENCY)
+      const results = await Promise.all(batch.map((dir) => readdir(dir, { withFileTypes: true }).catch(() => null)))
+      for (let b = 0; b < batch.length && seen < maxEntries; b++) {
+        const entries = results[b]
+        if (!entries) continue
+        entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+        const dir = batch[b]
+        for (const entry of entries) {
+          if (++seen > maxEntries) {
+            break
+          }
+          const full = path.join(dir, entry.name)
+          if (entry.isDirectory()) {
+            if (!SKIPPED.has(entry.name.toLowerCase())) {
+              nextLevel.push(full)
+            }
+          } else if (entry.isFile()) {
+            files.push(full)
+          }
         }
-      } else if (entry.isFile()) {
-        files.push(full)
       }
     }
+    level = nextLevel
   }
   return files
 }

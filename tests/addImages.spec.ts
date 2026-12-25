@@ -15,8 +15,11 @@ const file = (name: string, type = 'image/png') => ({ name, type }) as File
 
 test('a paste is for its images, unless it is text with a picture of it', () => {
   const png = file('image.png')
+  const unnamed = file('')
   assert.deepEqual(pastedImages('', [png]), [png])
+  assert.deepEqual(pastedImages('', [unnamed]), [unnamed])
   assert.deepEqual(pastedImages('a\tb\n1\t2', [png]), []) // spreadsheet cells
+  assert.deepEqual(pastedImages('a\tb\n1\t2', [unnamed]), []) // unnamed clipboard image beside text must not hijack paste
   assert.deepEqual(pastedImages('/home/me/a.png\n/home/me/b.png\n', [file('a.png'), file('b.png')]).length, 2)
   assert.deepEqual(pastedImages('', [file('a.txt', 'text/plain')]), [])
   assert.deepEqual(pastedImages('hello', []), [])

@@ -26,7 +26,7 @@ const splitRow = (line: string): { indent: string; lead: boolean; trail: boolean
   if (lead) {
     s = s.slice(1)
   }
-  const trail = /(?:^|[^\\])\|$/.test(s)
+  const trail = /(?:^|[^\\])(?:\\\\)*\|$/.test(s)
   if (trail) {
     s = s.slice(0, -1)
   }
@@ -100,7 +100,14 @@ const dashes = (align: Align, width: number): string => {
 }
 
 export function serializeTable(t: Table): string {
-  const widths = t.aligns.map((_, c) => Math.max(3, t.widths[c] ?? 0, ...t.rows.map((r) => r.cells[c].length)))
+  const widths = t.aligns.map((_, c) => {
+    let max = Math.max(3, t.widths[c] ?? 0)
+    for (const r of t.rows) {
+      const len = r.cells[c].length
+      if (len > max) max = len
+    }
+    return max
+  })
   // Rows nobody changed are kept as written, unless a lined-up column had to grow.
   const keep = !t.lined || widths.every((w, c) => w === t.widths[c])
   // Right-aligned columns (numbers) are padded in front, the rest after, as tables written by hand are.

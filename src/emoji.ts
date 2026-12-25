@@ -29,11 +29,12 @@ card_index=📇 triangular_ruler=📐 straight_ruler=📏 abacus=🧮 receipt=�
 anchor=⚓ airplane=✈️ car=🚗 bike=🚲 ship=🚢 house=🏠 office=🏢 school=🏫 hospital=🏥 bank=🏦 mountain=⛰️ ocean=🌊
 volcano=🌋 earth_africa=🌍 earth_asia=🌏 full_moon=🌕 crescent_moon=🌙 comet=☄️ milky_way=🌌 stars=🌠`
 
-export const EMOJI: Record<string, string> = Object.fromEntries(
-  PAIRS.split(/\s+/)
-    .filter(Boolean)
-    .map((pair) => {
-      const at = pair.lastIndexOf('=')
-      return [pair.slice(0, at), pair.slice(at + 1)]
-    })
-)
+export const EMOJI: Record<string, string> = Object.create(null)
+export let MAX_EMOJI_NAME = 0
+for (const pair of PAIRS.split(/\s+/)) {
+  if (!pair) continue
+  const at = pair.lastIndexOf('=')
+  const name = pair.slice(0, at)
+  EMOJI[name] = pair.slice(at + 1)
+  if (name.length > MAX_EMOJI_NAME) MAX_EMOJI_NAME = name.length
+}

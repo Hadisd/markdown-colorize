@@ -21,31 +21,37 @@ function createFileIndex({ maxEntries = 6e4, ttlMs = 1e4, now = Date.now } = {})
     }
   };
 }
+var WALK_CONCURRENCY = 16;
 async function walk(root, maxEntries) {
   const files = [];
-  const queue = [root];
+  let level = [root];
   let seen = 0;
-  for (let i = 0; i < queue.length && seen < maxEntries; i++) {
-    let entries;
-    try {
-      entries = await readdir(queue[i], { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (++seen > maxEntries) {
-        break;
-      }
-      const full = path.join(queue[i], entry.name);
-      if (entry.isDirectory()) {
-        if (!SKIPPED.has(entry.name.toLowerCase())) {
-          queue.push(full);
+  while (level.length > 0 && seen < maxEntries) {
+    const nextLevel = [];
+    for (let i = 0; i < level.length && seen < maxEntries; i += WALK_CONCURRENCY) {
+      const batch = level.slice(i, i + WALK_CONCURRENCY);
+      const results = await Promise.all(batch.map((dir) => readdir(dir, { withFileTypes: true }).catch(() => null)));
+      for (let b = 0; b < batch.length && seen < maxEntries; b++) {
+        const entries = results[b];
+        if (!entries) continue;
+        entries.sort((a, b2) => a.name < b2.name ? -1 : a.name > b2.name ? 1 : 0);
+        const dir = batch[b];
+        for (const entry of entries) {
+          if (++seen > maxEntries) {
+            break;
+          }
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (!SKIPPED.has(entry.name.toLowerCase())) {
+              nextLevel.push(full);
+            }
+          } else if (entry.isFile()) {
+            files.push(full);
+          }
         }
-      } else if (entry.isFile()) {
-        files.push(full);
       }
     }
+    level = nextLevel;
   }
   return files;
 }
@@ -140,9 +146,10 @@ async function findLocal({ src, files, root, roots, listFiles }, accepts, ending
   return null;
 }
 async function readChunk(file, offset, length = CHUNK_BYTES) {
+  if (length <= 0) return new Uint8Array(0);
   const handle = await open(file, "r");
   try {
-    const buffer = Buffer.alloc(length);
+    const buffer = Buffer.allocUnsafe(length);
     const { bytesRead } = await handle.read(buffer, 0, length, offset);
     return buffer.subarray(0, bytesRead);
   } finally {
@@ -154,48 +161,69 @@ async function readChunk(file, offset, length = CHUNK_BYTES) {
 import { readFile, stat as stat2 } from "node:fs/promises";
 
 // editor/fingerprint.ts
-var normalizeText = (text) => text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 var hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
 function fingerprintText(text) {
-  const t = normalizeText(text);
+  const n = text.length;
+  let i = n > 0 && text.charCodeAt(0) === 65279 ? 1 : 0;
   let h1 = 3735928559;
   let h2 = 1103547991;
-  for (let i = 0; i < t.length; i++) {
-    const c = t.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 2654435761);
-    h2 = Math.imul(h2 ^ c, 1597334677);
+  let length;
+  if (!text.includes("\r")) {
+    length = n - i;
+    for (; i < n; i++) {
+      const c = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 2654435761);
+      h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+  } else {
+    length = 0;
+    while (i < n) {
+      let c = text.charCodeAt(i++);
+      if (c === 13) {
+        if (i < n && text.charCodeAt(i) === 10) i++;
+        c = 10;
+      }
+      h1 = Math.imul(h1 ^ c, 2654435761);
+      h2 = Math.imul(h2 ^ c, 1597334677);
+      length++;
+    }
   }
   h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507);
   h1 ^= Math.imul(h2 ^ h2 >>> 13, 3266489909);
   h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507);
   h2 ^= Math.imul(h1 ^ h1 >>> 13, 3266489909);
-  return { length: t.length, hash: hex(h2) + hex(h1) };
+  return { length, hash: hex(h2) + hex(h1) };
 }
 
 // src/worker/locate.ts
 var BOM_BYTES = 3;
 var MAX_MATCHES = 8;
+var STAT_BATCH = 32;
 async function locateDocument(options) {
   const { roots, fingerprint, bytes, lines = 0, listFiles } = options;
+  const maxBytes = bytes + lines + BOM_BYTES;
   for (const root of roots) {
     const markdown = (await listFiles(root)).filter(isMarkdownPath);
-    const sizes = await Promise.all(markdown.map((file) => stat2(file).then((s) => s.size, () => -1)));
     const files = [];
-    for (const [i, file] of markdown.entries()) {
-      if (sizes[i] < bytes || sizes[i] > bytes + lines + BOM_BYTES) {
-        continue;
-      }
-      let text;
-      try {
-        text = await readFile(file, "utf8");
-      } catch {
-        continue;
-      }
-      const other = fingerprintText(text);
-      if (other.length === fingerprint.length && other.hash === fingerprint.hash) {
-        files.push(file);
-        if (files.length >= MAX_MATCHES) {
-          break;
+    for (let i = 0; i < markdown.length && files.length < MAX_MATCHES; i += STAT_BATCH) {
+      const batch = markdown.slice(i, i + STAT_BATCH);
+      const sizes = await Promise.all(batch.map((file) => stat2(file).then((s) => s.size, () => -1)));
+      for (let j = 0; j < batch.length; j++) {
+        if (sizes[j] < bytes || sizes[j] > maxBytes) {
+          continue;
+        }
+        let text;
+        try {
+          text = await readFile(batch[j], "utf8");
+        } catch {
+          continue;
+        }
+        const other = fingerprintText(text);
+        if (other.length === fingerprint.length && other.hash === fingerprint.hash) {
+          files.push(batch[j]);
+          if (files.length >= MAX_MATCHES) {
+            break;
+          }
         }
       }
     }
@@ -231,13 +259,16 @@ for (const [address, prefix] of [
   BLOCKED.addSubnet(address, prefix, "ipv4");
 }
 for (const [address, prefix] of [
-  ["::", 128],
+  ["::", 96],
   ["::1", 128],
   ["64:ff9b::", 96],
+  ["64:ff9b:1::", 48],
   ["100::", 64],
   ["2001:db8::", 32],
+  ["2002::", 16],
   ["fc00::", 7],
   ["fe80::", 10],
+  ["fec0::", 10],
   ["ff00::", 8]
 ]) {
   BLOCKED.addSubnet(address, prefix, "ipv6");
@@ -306,13 +337,17 @@ function downloadImage(url, { allowed = isPublicAddress, maxBytes = MAX_IMAGE_BY
         return;
       }
       const client = parsed.protocol === "https:" ? https : http;
-      active = client.get(
+      const req = client.get(
         parsed,
         { lookup: guardedLookup(allowed), headers: { accept: "image/*", "user-agent": "markdown-colorize" } },
         (response) => {
           const status = response.statusCode ?? 0;
           if (status >= 300 && status < 400 && response.headers.location) {
-            response.resume();
+            req.removeAllListeners("error");
+            req.on("error", () => {
+            });
+            response.destroy();
+            req.destroy();
             if (redirectsLeft <= 0) {
               fail(new Error("Too many redirects."));
               return;
@@ -333,14 +368,15 @@ function downloadImage(url, { allowed = isPublicAddress, maxBytes = MAX_IMAGE_BY
             return;
           }
           const type = String(response.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
-          const mime = type.startsWith("image/") ? type : imageMime(parsed.pathname);
+          const genericType = type === "" || type === "application/octet-stream" || type === "binary/octet-stream";
+          const mime = type.startsWith("image/") ? type : genericType ? imageMime(parsed.pathname) : null;
           if (!mime) {
             response.resume();
             fail(new Error("Not an image."));
             return;
           }
           if (Number(response.headers["content-length"]) > maxBytes) {
-            response.resume();
+            response.destroy();
             fail(new Error("Image is too large."));
             return;
           }
@@ -349,6 +385,7 @@ function downloadImage(url, { allowed = isPublicAddress, maxBytes = MAX_IMAGE_BY
           response.on("data", (chunk) => {
             received += chunk.length;
             if (received > maxBytes) {
+              response.destroy();
               fail(new Error("Image is too large."));
               return;
             }
@@ -362,7 +399,8 @@ function downloadImage(url, { allowed = isPublicAddress, maxBytes = MAX_IMAGE_BY
           response.on("error", fail);
         }
       );
-      active.on("error", fail);
+      active = req;
+      req.on("error", fail);
     };
     attempt(url, maxRedirects);
   });
@@ -394,9 +432,12 @@ function createRemoteCache({
     get(url) {
       const hit = cache.get(url);
       if (hit && now() - hit.at < ttlMs) {
+        cache.delete(url);
+        cache.set(url, hit);
         return hit.image;
       }
       const entry = { at: now(), image: download(url), size: 0 };
+      cache.delete(url);
       cache.set(url, entry);
       entry.image.then(
         (image) => {
@@ -547,12 +588,18 @@ function createImageService(deps) {
   let workspaces = null;
   const localWorkspaces = () => {
     if (!workspaces || now() - workspaces.at >= workspaceTtlMs) {
-      const value = host.call("workspace.list").then(
-        (r) => (r?.workspaces ?? []).filter(
-          (w) => (w.hostId === "local" || w.hostId == null) && typeof w.path === "string" && path4.isAbsolute(w.path)
-        )
-      ).catch(() => []);
-      workspaces = { at: now(), value };
+      const entry = {
+        at: now(),
+        value: host.call("workspace.list").then(
+          (r) => (r?.workspaces ?? []).filter(
+            (w) => (w.hostId === "local" || w.hostId == null) && typeof w.path === "string" && path4.isAbsolute(w.path)
+          )
+        ).catch(() => {
+          if (workspaces === entry) workspaces = null;
+          return [];
+        })
+      };
+      workspaces = entry;
     }
     return workspaces.value;
   };
@@ -645,7 +692,8 @@ function createImageService(deps) {
     if (!found || !mime || found.size > MAX_IMAGE_BYTES) {
       return MISSING;
     }
-    return answer({ etag: imageEtag(found.mtimeMs, found.size), mime, size: found.size, offset, known, read: () => readChunk(found.path, offset) });
+    const readLen = Math.min(CHUNK_BYTES, Math.max(0, found.size - offset));
+    return answer({ etag: imageEtag(found.mtimeMs, found.size), mime, size: found.size, offset, known, read: () => readChunk(found.path, offset, readLen) });
   }
   const saver = createImageSaver();
   async function saveImage(input) {

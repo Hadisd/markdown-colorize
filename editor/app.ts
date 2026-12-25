@@ -7,7 +7,7 @@ import { mountImageAdding } from './addImages'
 import { mountAppearance } from './appearance'
 import { mountBlockKeys } from './blockKeys'
 import { fitsReplacement } from './blockRanges'
-import { blockAt as findBlockAt, blockNear, blocksInView, blocksOf, insertBlock, neighborOf, previousBlock, shiftBlocksAfter, shownBeside, spanOf, tidyParts } from './blocks'
+import { blockAt as findBlockAt, blockNear, blocksInView, blocksOf, insertBlock, neighborOf, previousBlock, setSpan, shiftBlocksAfter, shownBeside, spanOf, tidyParts } from './blocks'
 import { el } from './dom'
 import { mountFind } from './find'
 import { mountFolding } from './fold'
@@ -23,8 +23,7 @@ import { mountBlockMoving, moveRange, standsAlone } from './moveBlock'
 import { mountOutlineTree } from './outlineTree'
 import { aroundOpenText, moveOpenText } from './outsideEdit'
 import { mountPage } from './page'
-import { partAtPoint, partAtSource, sourceOffsetAt, type PartHit } from './partialEdit'
-import { blockElement } from './placeBlocks'
+import { caretAtPoint, partAtPoint, partAtSource, sourceOffsetAt, type PartHit } from './partialEdit'
 import { readOrcaFont, readPrefs } from './prefs'
 import { trackPress } from './press'
 import { trackHeading } from './readingHeading'
@@ -55,10 +54,20 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   // The block editor is as large as all the rest. A file opens sooner when it is loaded after the page is
   // shown; it is there before anyone can click.
   let createLive: typeof import('./vendor/live.js').createLive | null = null
-  const loadEditor = async (): Promise<void> => {
-    ;({ createLive } = await import('./vendor/live.js'))
-    // The first editor adds its styles, and the browser then styles the whole page again: not at the first click.
-    createLive(el('div'), { doc: '', highlight: highlightCode, onChange: () => {}, onOpenLink: () => {} }).destroy()
+  let loadingEditor: Promise<void> | null = null
+  let pendingStartId = 0
+  const loadEditor = (): Promise<void> => {
+    if (createLive) return Promise.resolve()
+    return (loadingEditor ??= import('./vendor/live.js')
+      .then((mod) => {
+        createLive = mod.createLive
+        // The first editor adds its styles, and the browser then styles the whole page again: not at the first click.
+        createLive(el('div'), { doc: '', highlight: highlightCode, onChange: () => {}, onOpenLink: () => {} }).destroy()
+      })
+      .catch((error) => {
+        loadingEditor = null
+        throw error
+      }))
   }
   const shell = mountShell()
   const { bar, main, scroll, docEl, outline, themeBtn } = shell
@@ -121,8 +130,9 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   const located = askLocation(askWorker, firstText).catch(() => readLocation(null))
   identify(located.then(({ files, root }) => documentIdentity(firstText, files, root)))
   let eol = lineEnding(doc.value, '\n') // line endings are kept as the file has them
-  const norm = (t: string): string => t.replace(/\r\n?/g, '\n')
+  const norm = (t: string): string => (t.includes('\r') ? t.replace(/\r\n?/g, '\n') : t)
   let current = norm(doc.value)
+  if (current.includes('$') || /`{3,}\s*(?:math|katex)\b/i.test(current)) page.preloadMathCss()
   const canEdit = !doc.readOnly
   docEl.classList.toggle('editable', canEdit)
 
@@ -135,6 +145,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     editFrom: number
     originalLength: number
     originalHtml: string
+    trackedHtml?: string
     hadNote: boolean
     restore?: () => void
     stop: AbortController
@@ -199,12 +210,21 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
 
   const blockAt = (at: number, includeEnd = false): HTMLElement | undefined => findBlockAt(docEl, at, includeEnd)
 
+  const idleWaiters: (() => void)[] = []
+  const notifyIdle = (): void => {
+    if (!editing && !tables.busy() && idleWaiters.length > 0) {
+      for (const wake of idleWaiters.splice(0)) wake()
+    }
+  }
+  const waitUntilIdle = (): Promise<void> =>
+    !editing && !tables.busy() ? Promise.resolve() : new Promise((resolve) => idleWaiters.push(resolve))
+
   /** Closes the block being edited, draws it again and records the session as one undo step. */
   const endEdit = (focusResult = false): void => {
     if (!editing) {
       return
     }
-    const { el: box, editor, from, to, editFrom, originalLength, originalHtml, hadNote, restore, stop } = editing
+    const { el: box, editor, from, to, editFrom, originalLength, originalHtml, trackedHtml, hadNote, restore, stop } = editing
     const wasFolded = folds.isFolded(box) // a folded heading stays folded when its text changes
     const delta = editor.getText().length - originalLength
     const changed = sessionBefore !== current // else only looked at: nothing else on the page moved
@@ -226,6 +246,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
       box.classList.remove('editing', 'editing-part')
       if (restore) restore()
       else box.innerHTML = originalHtml // as the page drew it, heading ids and all
+      if (trackedHtml !== undefined) page.trackBlock(box, trackedHtml)
     } else {
       let pieces: Block[] = []
       try {
@@ -240,14 +261,17 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
         draw()
         if (wasFolded) folds.fold(blockAt(editFrom))
         if (focusResult) blockAt(editFrom, true)?.focus()
+        notifyIdle()
         return
       }
       // Footnote numbers depend on the whole page, so such blocks trigger a redraw.
       wholePage ||= changed && (pieces.some((b) => /fn-ref|fn-def/.test(b.html)) || NOTE_MARK.test(text))
-      if (text.trim() === '') box.remove()
-      else {
+      if (text.trim() === '') {
+        box.remove()
+        tidyParts(docEl)
+      } else {
         const shown = pieces.length ? pieces : [{ from: 0, to: text.length, html: `<p>${escapeText(text)}</p>` }]
-        box.replaceWith(...shown.map((b) => blockElement({ from: from + b.from, to: from + b.to, html: b.html })))
+        box.replaceWith(...shown.map((b) => page.makeBlock({ from: from + b.from, to: from + b.to, html: b.html })))
         tidyParts(docEl)
       }
       // Heading ids are numbered across the page ("a", "a-1"). The block was drawn on its own, so
@@ -258,25 +282,31 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     page.partsDrawn()
     if (focusResult) {
       // A new block left empty is gone: the one above it.
-      ;(text === '' ? above : blocksOf(docEl).find((b) => spanOf(b).from === from))?.focus() // Esc keeps you in the keyboard flow
+      ;(text === '' ? above : blockAt(from))?.focus() // Esc keeps you in the keyboard flow
     }
     // Redraw the whole page once typing has stopped. The need is remembered, so moving on to another
     // block (which cancels the timer) does not lose it: the next block to close schedules it again.
     pageStale ||= wholePage
     scheduleRedraw()
+    notifyIdle()
   }
 
   /** For a click, where on screen the block's top was and, when known, the middle of the clicked line. */
   type ClickLocation = { at: number; part?: PartHit; top?: number; line?: number }
+  type NewTemplate = { text: string; cursor?: number }
   /** Opens `blk` for editing; with null, a new block at `newAt` in the file (its end if not given). */
-  const startEdit = (blk: HTMLElement | null, location: 'start' | 'end' | ClickLocation = 'end', newAt?: number): void => {
+  const startEdit = (blk: HTMLElement | null, location: 'start' | 'end' | ClickLocation = 'end', newAt?: number, initial?: NewTemplate): void => {
     if (!canEdit) {
       return
     }
     if (!createLive) {
-      loadEditor().then(() => startEdit(blk, location, newAt), () => say('The editor could not be loaded'))
+      const id = ++pendingStartId
+      loadEditor().then(() => {
+        if (id === pendingStartId) startEdit(blk, location, newAt, initial)
+      }, () => say('The editor could not be loaded'))
       return
     }
+    pendingStartId++
     tables.finish()
     endEdit()
     if (blk && !blk.isConnected) {
@@ -301,6 +331,8 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
       ;({ prefix, suffix } = gapsAt(current, from))
       box = document.createElement('div')
       box.className = 'blk'
+      box.tabIndex = -1
+      setSpan(box, from + prefix.length, to + prefix.length)
       insertBlock(docEl, box, newAt === undefined ? null : blocksOf(docEl).find((b) => spanOf(b).from >= from) ?? null)
       folds.refresh()
       folds.reveal(box) // under a folded heading
@@ -316,6 +348,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     const cursor = part?.cursor ?? (location === 'start' ? 0 : location === 'end' || hit ? raw.length : location.at - from)
     const pre = current.slice(0, from + (part?.from ?? 0)) + prefix
     const post = suffix + current.slice(part ? from + part.to : to)
+    const trackedHtml = existing ? page.htmlOf(box) : undefined
     const originalHtml = existing && !part ? box.innerHTML : ''
     const hadNote = box.querySelector('.fn-ref, .fn-def') !== null
     changedInPlace(box)
@@ -373,7 +406,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     const stop = new AbortController()
     editing = {
       el: box, host, editor, from: from + prefix.length, to: to + prefix.length,
-      editFrom: pre.length, originalLength: raw.length, originalHtml, hadNote, restore: mounted?.restore, stop,
+      editFrom: pre.length, originalLength: raw.length, originalHtml, trackedHtml, hadNote, restore: mounted?.restore, stop,
       isNew: !existing, prefix, suffix, template: '', pre, post, words: countBlockWords(pre, post)
     }
     host.addEventListener('focusout', (event) => {
@@ -385,7 +418,13 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
         })
       }
     }, { signal: stop.signal })
-    editor.setCursor(cursor)
+    if (initial && initial.text !== '') {
+      editing.template = initial.text
+      const pos = initial.cursor ?? initial.text.length
+      editor.replace({ from: 0, to: 0, insert: initial.text, selFrom: pos, selTo: pos })
+    } else {
+      editor.setCursor(cursor)
+    }
     editor.focus()
     if (typeof location !== 'string' && location.top !== undefined) {
       // Opened by a click: the line clicked stays under the pointer, or at least the block stays put.
@@ -453,7 +492,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     }
     if (place) return { top, at: rebase(from + (place === 'start' ? 0 : raw.length)) }
     const offset = sourceOffsetAt(blk, raw, x, y)
-    const line = offset === undefined ? undefined : document.caretRangeFromPoint?.(x, y)?.getBoundingClientRect()
+    const line = offset === undefined ? undefined : caretAtPoint(x, y)?.getBoundingClientRect()
     return {
       top,
       at: rebase(from + (offset ?? raw.length)),
@@ -537,9 +576,10 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     canEdit: () => canEdit && !editing,
     whenReleased,
     text: () => current,
-    write: (next) => {
+    write: (next, pre, piece, post) => {
       current = next
-      save()
+      if (pre !== undefined && piece !== undefined && post !== undefined) saveBlock(pre, piece, post)
+      else save()
     },
     record: (before, after) => {
       history.record(before, after)
@@ -557,12 +597,17 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
       }
       return page.renderPart(markdown).map((b) => b.html).join('')
     },
-    rendered: () => {
-      if (page.catchUp(current)) {
-        pageStale = true
+    rendered: (finished = true) => {
+      if (finished) {
+        if (page.catchUp(current)) {
+          pageStale = true
+        }
+        scheduleRedraw() // waits while a cell is being typed in; runs once the table is left
+        page.partsDrawn()
+        notifyIdle()
+      } else {
+        page.partsDrawn(true)
       }
-      scheduleRedraw() // waits while a cell is being typed in; runs once the table is left
-      page.partsDrawn()
     },
     editMarkdown: (blk) => startEdit(blk, 'start'),
     undoPage: () => stepHistory('undo')
@@ -643,11 +688,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     },
     add: (at, kind) => {
       if (!kind.table) {
-        startEdit(null, 'end', at)
-        if (!editing || kind.text === '') return
-        editing.template = kind.text
-        const cursor = kind.cursor ?? kind.text.length
-        editing.editor.replace({ from: 0, to: 0, insert: kind.text, selFrom: cursor, selTo: cursor })
+        startEdit(null, 'end', at, kind.text === '' ? undefined : { text: kind.text, cursor: kind.cursor })
         return
       }
       const { prefix, suffix } = gapsAt(current, at)
@@ -705,17 +746,21 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   const addImagesAbove = async (next: HTMLElement | null, images: string[]): Promise<void> => {
     let was = current.length
     const place = (): void => {
-      if (next?.isConnected) was = spanOf(next).from // closing a block may draw it again, in the same place
+      if (next?.isConnected) {
+        const from = tables.sourceRange(next).from
+        const below = editing && editing.el !== next && editing.el.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING
+        was = below ? from + current.length - sessionBefore.length : from
+      }
     }
     place()
     if (editing || tables.busy()) say('Image saved: it goes in when you leave this block')
     while (editing || tables.busy()) {
-      await new Promise((resolve) => setTimeout(resolve, 150))
+      await waitUntilIdle()
       place()
     }
     clearTimeout(redrawTimer)
     if (pageStale) draw()
-    const at = current.slice(0, next?.isConnected ? spanOf(next).from : was).trimEnd().length
+    const at = current.slice(0, next?.isConnected ? spanOf(next).from : Math.min(was, current.length)).trimEnd().length
     const { prefix, suffix } = gapsAt(current, at)
     change(current.slice(0, at) + prefix + images.join('\n\n') + suffix + current.slice(at))
     draw()
@@ -726,7 +771,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   }
   /** Code, a formula or front matter: an image's Markdown would be text there. */
   const isLiteral = (e: Editing): boolean =>
-    e.from === 0 && hasFrontMatter() || /^ {0,3}(?:`{3}|~{3}|\$\$)/.test(current.slice(e.from))
+    e.from === 0 && hasFrontMatter() || /^ {0,3}(?:`{3}|~{3}|\$\$)/.test(current.slice(e.from, e.from + 10))
   mountImageAdding({
     scroll,
     docEl,
@@ -921,6 +966,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   doc.onReplace((text) => {
     // The file changed somewhere else (an agent, another editor); your typing is already merged in.
     clearTimeout(redrawTimer)
+    pendingStartId++
     pressed = null
     moving.cancel()
     adding.close()
@@ -946,6 +992,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
       // Text that came or went above does not push away what is being read. At the top there is nothing above.
       holdStill(scroll.scrollTop > 0 ? blocksInView(docEl, scroll.getBoundingClientRect()) : [], () => draw())
       if (lost) say(`Another tool changed the ${lost} you were editing`) // after the draw, which shows the word count there
+      notifyIdle()
     }
     buttons.update(history)
   })

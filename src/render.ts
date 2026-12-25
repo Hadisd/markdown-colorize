@@ -1,7 +1,8 @@
 // Turns Markdown (or MDX) text into colored HTML, in blocks that know their place in the file. Bundled by
 // tools/build.mjs into editor/vendor/render.js, because a plugin has no network and no bundler at run
 // time. The parts are in render/.
-import type { Token, Tokens } from 'marked'
+import type { Links, Marked, Token, Tokens } from 'marked'
+import { commonEnds } from '../editor/commonEnds'
 import { FRONT_MATTER } from '../editor/frontMatter'
 import { cachedBlockHtml, makeRoomFor } from './render/blockCache'
 import { definitionPicker } from './render/definitions'
@@ -9,7 +10,7 @@ import { scanNotes } from './render/extensions'
 import { frontMatterHtml } from './render/frontMatter'
 import { openTags } from './render/html'
 import { splitMdx, type Segment } from './render/mdx'
-import { makeMarked, plainText, type TocEntry } from './render/page'
+import { addHeadingText, formatHeading, plainText, withMarked, type TocEntry } from './render/page'
 import { escapeHtml } from './render/text'
 import { countFileWords } from './render/words'
 
@@ -40,7 +41,268 @@ export type BlockRender = {
 
 // ---- HTML that wraps blocks: <p align="center"> or <details> with blank lines inside ----
 
-type Piece = { from: number; to: number; source: string; html?: boolean; defs?: boolean }
+type InlineQueue = { src: string; tokens: Token[] }[]
+type Piece = {
+  from: number
+  to: number
+  source: string
+  html?: boolean
+  defs?: boolean
+  token?: Token
+  tokenType?: string
+  inlineQueue?: InlineQueue
+  cacheTag?: string
+  /** Known heading presence when reused from an incremental snapshot (without `token`). */
+  knownHasHeading?: boolean
+  knownSingleHeading?: boolean
+  hasUnclosedHtml?: boolean
+  defLinks?: Links
+}
+
+type Snapshot = {
+  text: string
+  base: number
+  mask: number
+  notesKey: string
+  pieces: Piece[]
+  /** Index of the first piece with an unclosed HTML tag, or Infinity. */
+  firstUnclosedHtml: number
+}
+
+let lastSnapshot: Snapshot | null = null
+
+const SAFE_BOUNDARY_TYPES = new Set(['heading', 'paragraph', 'hr', 'table', 'blockquote', 'mathBlock'])
+const isSafeBoundary = (p: Piece): boolean =>
+  p.tokenType !== undefined &&
+  !p.defs &&
+  !p.html &&
+  !p.hasUnclosedHtml &&
+  (SAFE_BOUNDARY_TYPES.has(p.tokenType) || (p.tokenType === 'code' && /^ {0,3}(?:`{3,}|~{3,})/.test(p.source)))
+const hasBlankLineBetween = (text: string, aEnd: number, bStart: number): boolean => {
+  const nl1 = text.indexOf('\n', aEnd)
+  if (nl1 < 0 || nl1 >= bStart) return false
+  const nl2 = text.indexOf('\n', nl1 + 1)
+  return nl2 >= 0 && nl2 < bStart
+}
+
+/** Lexes a single Markdown slice starting at `sliceOffset` in `text`, returning pieces and def links. */
+const lexSegment = (
+  md: Marked,
+  segText: string,
+  sliceOffset: number,
+  fullText: string
+): { pieces: Piece[]; defs: string[]; links: Links; fits: boolean } => {
+  const segLexer = new md.Lexer(md.defaults)
+  const tokens = segLexer.blockTokens(segText, segLexer.tokens)
+  let at = 0
+  let fits = true
+  const found: Piece[] = []
+  const defs: string[] = []
+  let defStart = -1
+  let defEnd = -1
+  let defLinks: Links | undefined
+  const flushDefs = (): void => {
+    if (defStart < 0) return
+    const raw = segText.slice(defStart, defEnd)
+    const written = raw.trim()
+    if (written !== '') {
+      const from = sliceOffset + defStart + raw.length - raw.trimStart().length
+      found.push({ from, to: from + written.length, source: written, defs: true, defLinks })
+      defs.push(written)
+    }
+    defStart = defEnd = -1
+    defLinks = undefined
+  }
+  for (const token of tokens) {
+    const start = segText.startsWith(token.raw, at) ? at : segText.indexOf(token.raw, at)
+    if (start < 0 || (start > at && segText.slice(at, start).trim() !== '')) {
+      fits = false
+      break
+    }
+    if (token.type === 'def') {
+      if (defStart < 0) {
+        defStart = start
+        defLinks = Object.create(null) as Links
+      }
+      const d = token as Tokens.Def
+      if (!(d.tag in defLinks!)) defLinks![d.tag] = { href: d.href, title: d.title }
+      defEnd = start + token.raw.length
+    } else if (token.type !== 'space') {
+      flushDefs()
+      const trimmed = token.raw.trimEnd()
+      const from = sliceOffset + start
+      const isHtml = token.type === 'html'
+      found.push({
+        from,
+        to: from + trimmed.length,
+        source: trimmed,
+        html: isHtml,
+        token,
+        tokenType: token.type,
+        inlineQueue: segLexer.inlineQueue,
+        knownHasHeading: tokenHasHeading(token),
+        knownSingleHeading: token.type === 'heading',
+        hasUnclosedHtml: isHtml && openTags(trimmed) !== 0
+      })
+    }
+    at = start + token.raw.length
+  }
+  if (fits) {
+    flushDefs()
+    if (at < segText.length && segText.slice(at).trim() !== '') fits = false
+  }
+  if (fits) {
+    return { pieces: joinWrappingHtml(found, fullText), defs, links: segLexer.tokens.links, fits: true }
+  }
+  const whole = segText.trimEnd()
+  const pieces = whole.trim() !== '' ? [{ from: sliceOffset, to: sliceOffset + whole.length, source: whole }] : []
+  return { pieces, defs: [], links: segLexer.tokens.links, fits: false }
+}
+
+/** Strips transient lexer references so a snapshot holds only compact metadata. */
+const stripForSnapshot = (p: Piece): Piece => ({
+  from: p.from,
+  to: p.to,
+  source: p.source,
+  html: p.html,
+  defs: p.defs,
+  tokenType: p.tokenType,
+  knownHasHeading: p.knownHasHeading,
+  knownSingleHeading: p.knownSingleHeading,
+  hasUnclosedHtml: p.hasUnclosedHtml,
+  defLinks: p.defLinks
+})
+
+/** Reuses unchanged prefix and suffix block lexing from the last whole-file render when safe. */
+const tryIncremental = (
+  md: Marked,
+  text: string,
+  base: number,
+  mask: number,
+  notesKey: string
+): { pieces: Piece[]; defs: string[]; links: Links } | null => {
+  const prev = lastSnapshot
+  if (!prev || prev.mask !== mask || prev.notesKey !== notesKey || prev.base !== base) return null
+  if (text === prev.text) {
+    const defs: string[] = []
+    const links: Links = Object.create(null)
+    for (const p of prev.pieces) {
+      if (p.defs) {
+        defs.push(p.source)
+        if (p.defLinks) for (const tag in p.defLinks) if (!(tag in links)) links[tag] = p.defLinks[tag]
+      }
+    }
+    return { pieces: prev.pieces, defs, links }
+  }
+  const { start, end } = commonEnds(prev.text, text)
+  // Front matter changes or edits near column 0 that could create/break front matter lex in full.
+  if (start < base || (base === 0 && start < 4 && (text.startsWith('---') || prev.text.startsWith('---')))) return null
+  const oldPieces = prev.pieces
+  if (oldPieces.length < 4) return null
+
+  const oldEnd = prev.text.length - end
+  const delta = text.length - prev.text.length
+
+  // Find prefix: pieces strictly before the edited block, backed up 1 extra block, separated by a blank line.
+  let lo = 0
+  let hi = oldPieces.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (oldPieces[mid].to < start) lo = mid + 1
+    else hi = mid
+  }
+  let prefixCount = Math.min(Math.max(0, lo - 1), prev.firstUnclosedHtml)
+  while (prefixCount > 0) {
+    const last = oldPieces[prefixCount - 1]
+    const next = oldPieces[prefixCount]
+    if (isSafeBoundary(last) && next !== undefined && hasBlankLineBetween(prev.text, last.to, next.from)) {
+      break
+    }
+    prefixCount--
+  }
+  const midFrom =
+    prefixCount === 0
+      ? base
+      : Math.max(oldPieces[prefixCount - 1].to + 1, text.lastIndexOf('\n', oldPieces[prefixCount].from - 1) + 1)
+
+  // Find sentinel in suffix: at least 1 block past oldEnd, separated by blank lines, safe self-delimiting block.
+  let sLo = prefixCount
+  let sHi = oldPieces.length
+  while (sLo < sHi) {
+    const mid = (sLo + sHi) >> 1
+    if (oldPieces[mid].from <= oldEnd) sLo = mid + 1
+    else sHi = mid
+  }
+  let sentinel = sLo + 1
+  while (sentinel < oldPieces.length) {
+    const cur = oldPieces[sentinel]
+    const before = oldPieces[sentinel - 1]
+    const after = oldPieces[sentinel + 1]
+    if (
+      isSafeBoundary(cur) &&
+      hasBlankLineBetween(prev.text, before.to, cur.from) &&
+      (after === undefined || hasBlankLineBetween(prev.text, cur.to, after.from))
+    ) {
+      break
+    }
+    sentinel++
+  }
+
+  const hasSuffix = sentinel < oldPieces.length
+  // If we'd re-lex almost the whole file anyway, just do a normal full lex.
+  if (prefixCount === 0 && !hasSuffix) return null
+
+  const midTo = hasSuffix ? oldPieces[sentinel].to + delta : text.length
+  if (midTo < midFrom) return null
+  const midSlice = text.slice(midFrom, midTo)
+  const relexed = lexSegment(md, midSlice, midFrom, text)
+  if (!relexed.fits) return null
+  // Any unclosed/unbalanced HTML tag in the edited region could pair with tags in prefix or suffix.
+  for (const p of relexed.pieces) {
+    if (p.hasUnclosedHtml || (p.html && openTags(p.source) !== 0)) return null
+  }
+  if (hasSuffix) {
+    const s = oldPieces[sentinel]
+    const last = relexed.pieces.at(-1)
+    if (!last || last.from !== s.from + delta || last.to !== s.to + delta || last.tokenType !== s.tokenType || last.defs) {
+      return null
+    }
+  }
+
+  const pieces: Piece[] = []
+  const defs: string[] = []
+  const links: Links = Object.create(null)
+  const addDefLinks = (dl: Links | undefined): void => {
+    if (!dl) return
+    for (const tag in dl) if (!(tag in links)) links[tag] = dl[tag]
+  }
+  for (let i = 0; i < prefixCount; i++) {
+    const p = oldPieces[i]
+    pieces.push(p)
+    if (p.defs) {
+      defs.push(p.source)
+      addDefLinks(p.defLinks)
+    }
+  }
+  for (const p of relexed.pieces) {
+    pieces.push(p)
+    if (p.defs) {
+      defs.push(p.source)
+      addDefLinks(p.defLinks)
+    }
+  }
+  if (hasSuffix) {
+    for (let i = sentinel + 1; i < oldPieces.length; i++) {
+      const p = oldPieces[i]
+      pieces.push({ ...p, from: p.from + delta, to: p.to + delta })
+      if (p.defs) {
+        defs.push(p.source)
+        addDefLinks(p.defLinks)
+      }
+    }
+  }
+  return { pieces, defs, links }
+}
 
 /**
  * Markdown cuts `<p align="center">`, a blank line, an image, a blank line and `</p>` into three
@@ -70,6 +332,7 @@ const joinWrappingHtml = (pieces: Piece[], text: string): Piece[] => {
 }
 
 type HeadingText = { plain: string; depth: number }
+type CachedHeading = { depth: number; plain: string; inner: string }
 
 /** Walks marked's tokens in page order and lists each heading, as the renderer would. */
 const collectHeadings = (tokens: Token[], out: HeadingText[] = []): HeadingText[] => {
@@ -89,10 +352,71 @@ const collectHeadings = (tokens: Token[], out: HeadingText[] = []): HeadingText[
   return out
 }
 
+/** Fast structural check on already-lexed block tokens: never false-positives on `# comment` inside code. */
+const tokenHasHeading = (token: Token): boolean => {
+  if (token.type === 'heading') return true
+  if (token.type === 'list') {
+    for (const item of (token as Tokens.List).items) {
+      for (const child of item.tokens) if (tokenHasHeading(child)) return true
+    }
+    return false
+  }
+  if ((token.type === 'blockquote' || token.type === 'footnoteDef') && 'tokens' in token && Array.isArray(token.tokens)) {
+    for (const child of token.tokens) if (tokenHasHeading(child)) return true
+  }
+  return false
+}
+
+/** Hydrates only the inline tokens belonging to a single uncached block token, skipping re-block-lexing. */
+const hydrateToken = (token: Token, lexer: InstanceType<Marked['Lexer']>, inlineSrc: Map<Token[], string>): void => {
+  if (token.type === 'table') {
+    const t = token as Tokens.Table
+    for (const cell of t.header) {
+      const src = inlineSrc.get(cell.tokens)
+      if (src !== undefined) {
+        inlineSrc.delete(cell.tokens)
+        lexer.state.inRawBlock = false
+        lexer.inlineTokens(src, cell.tokens)
+      }
+    }
+    for (const row of t.rows) {
+      for (const cell of row) {
+        const src = inlineSrc.get(cell.tokens)
+        if (src !== undefined) {
+          inlineSrc.delete(cell.tokens)
+          lexer.state.inRawBlock = false
+          lexer.inlineTokens(src, cell.tokens)
+        }
+      }
+    }
+    return
+  }
+  if (token.type === 'list') {
+    for (const item of (token as Tokens.List).items) {
+      for (const child of item.tokens) hydrateToken(child, lexer, inlineSrc)
+    }
+    return
+  }
+  if ('tokens' in token && Array.isArray(token.tokens)) {
+    const src = inlineSrc.get(token.tokens)
+    if (src !== undefined) {
+      inlineSrc.delete(token.tokens)
+      lexer.state.inRawBlock = false
+      lexer.inlineTokens(src, token.tokens)
+    } else {
+      for (const child of token.tokens) hydrateToken(child, lexer, inlineSrc)
+    }
+  }
+}
+
 // The headings of a block, by its Markdown, so the outline pass after each edit parses only the
 // blocks that changed. Their ids are still given page by page (addHeadingText).
 const MAX_HEADING_BLOCKS = 4096
 const blockHeadings = new Map<string, HeadingText[]>()
+const singleHeadings = new Map<string, CachedHeading>()
+
+// Cache parsed link reference definitions for `options.definitions` across repeated single-block renders.
+let cachedExternalDefs = { source: '', links: Object.create(null) as Links }
 
 // A line that can be a heading: an ATX mark or a setext underline after any quote marks, list
 // markers and indentation. A `#` in code or a link is not one, so such blocks are cached too.
@@ -118,121 +442,196 @@ const hasHeadingLine = (text: string): boolean => {
  */
 export function renderBlocks(source: string, options: RenderOptions = {}): BlockRender {
   const mdx = options.mdx === true
-  const text = source.replace(/\r\n?/g, '\n')
+  const text = source.includes('\r') ? source.replace(/\r\n?/g, '\n') : source
   makeRoomFor(text.length)
   const toc: TocEntry[] = []
-  const { md, addHeadingText } = makeMarked(toc, new Map(), mdx, scanNotes(text), text)
-  // Splitting and finding definitions only require block tokens. Inline parsing is done later,
-  // with the reference definitions each piece actually uses.
-  // marked 16+ gives each definition a `def` token; drop them, as `gap` finds definitions itself.
-  const lexBlocks = (src: string): Token[] => new md.Lexer(md.defaults).blockTokens(src).filter((t) => t.type !== 'def')
-  const blocks: Block[] = []
-  const front = FRONT_MATTER.exec(text)
-  let base = 0
-  if (front) {
-    const raw = front[0].trimEnd()
-    blocks.push({
-      from: 0,
-      to: raw.length,
-      html: options.metaOnly ? '' : frontMatterHtml(front[1])
-    })
-    base = front[0].length
-  }
-  const body = text.slice(base)
-  const segments: Segment[] = mdx ? splitMdx(body) : [{ text: body, offset: 0 }]
-  const defs: string[] = []
-  const pending: Piece[] = []
-  for (const seg of segments) {
-    if (seg.hoist) {
-      const raw = seg.text.trimEnd()
-      const fence = seg.hoist === 'module' ? 'js mdx-module' : 'jsx mdx-jsx'
-      // A fence longer than any run of backticks inside, so a ``` in the component cannot close it.
-      const ticks = '`'.repeat(Math.max(3, ...Array.from(raw.matchAll(/`+/g), (m) => m[0].length + 1)))
-      pending.push({ from: base + seg.offset, to: base + seg.offset + raw.length, source: `${ticks}${fence}\n${raw}\n${ticks}\n` })
-      continue
+  const notes = scanNotes(text)
+  return withMarked(toc, new Map(), mdx, notes, text, ({ md, parser, mask }) => {
+    const blocks: Block[] = []
+    const front = text.startsWith('---') ? FRONT_MATTER.exec(text) : null
+    let base = 0
+    if (front) {
+      const raw = front[0].trimEnd()
+      blocks.push({
+        from: 0,
+        to: raw.length,
+        html: options.metaOnly ? '' : frontMatterHtml(front[1])
+      })
+      base = front[0].length
     }
-    let at = 0 // where in seg.text the next token may start
-    let fits = true
-    const found: Piece[] = []
-    // marked keeps no token for a link reference definition (only the link, for the parser), so the
-    // text up to `end` may be definitions and blank lines; anything else and offsets are off. The
-    // definitions draw nothing, so they get a block that shows them as written, to be clicked.
-    const gap = (end: number): boolean => {
-      const raw = seg.text.slice(at, end)
-      const written = raw.trim()
-      if (written === '') {
-        return true
+    const body = base === 0 ? text : text.slice(base)
+    const defs: string[] = []
+    const pending: Piece[] = []
+    const inlineLexer = new md.Lexer(md.defaults)
+    const links = inlineLexer.tokens.links
+
+    // External definitions (from `options.definitions`) come first so first-definition-wins holds.
+    const extDefs = options.definitions ?? ''
+    if (extDefs.trim() !== '') {
+      if (cachedExternalDefs.source !== extDefs) {
+        const defLexer = new md.Lexer(md.defaults)
+        defLexer.blockTokens(extDefs, defLexer.tokens)
+        cachedExternalDefs = { source: extDefs, links: defLexer.tokens.links }
       }
-      if (!lexBlocks(raw).every((t) => t.type === 'space')) {
-        return false
-      }
-      const from = base + seg.offset + at + raw.length - raw.trimStart().length
-      found.push({ from, to: from + written.length, source: written, defs: true })
-      defs.push(written)
-      return true
+      Object.assign(links, cachedExternalDefs.links)
     }
-    for (const token of lexBlocks(seg.text)) {
-      const start = seg.text.startsWith(token.raw, at) ? at : seg.text.indexOf(token.raw, at)
-      if (start < 0 || !gap(start)) {
-        fits = false
-        break
+
+    const notesKey = notes.number.size === 0 ? '' : Array.from(notes.number.entries(), ([k, v]) => `${k}=${v}`).join('\u0001')
+    const canSnapshot = !mdx && options.definitions === undefined
+    const reused = canSnapshot ? tryIncremental(md, text, base, mask, notesKey) : null
+    if (reused) {
+      pending.push(...reused.pieces)
+      defs.push(...reused.defs)
+      for (const tag in reused.links) {
+        if (!(tag in links)) links[tag] = reused.links[tag]
       }
-      if (token.type !== 'space') {
-        const trimmed = token.raw.trimEnd()
-        const from = base + seg.offset + start
-        found.push({ from, to: from + trimmed.length, source: trimmed, html: token.type === 'html' })
-      }
-      at = start + token.raw.length
-    }
-    if (fits && gap(seg.text.length)) {
-      pending.push(...joinWrappingHtml(found, text))
     } else {
-      // The parser's pieces do not add up to the text, so offsets cannot be trusted: one block.
-      const whole = seg.text.trimEnd()
-      if (whole.trim() !== '') {
-        pending.push({ from: base + seg.offset, to: base + seg.offset + whole.length, source: whole })
+      const segments: Segment[] = mdx ? splitMdx(body) : [{ text: body, offset: 0 }]
+      for (const seg of segments) {
+        if (seg.hoist) {
+          const raw = seg.text.trimEnd()
+          const lang = seg.hoist === 'module' ? 'js mdx-module' : 'jsx mdx-jsx'
+          const codeToken: Tokens.Code = { type: 'code', raw: '', lang, text: raw }
+          pending.push({
+            from: base + seg.offset,
+            to: base + seg.offset + raw.length,
+            source: raw,
+            token: codeToken,
+            tokenType: 'code',
+            cacheTag: `${lang}\n`,
+            knownHasHeading: false,
+            knownSingleHeading: false
+          })
+          continue
+        }
+        const lexed = lexSegment(md, seg.text, base + seg.offset, text)
+        for (const tag in lexed.links) {
+          if (!(tag in links)) links[tag] = lexed.links[tag]
+        }
+        defs.push(...lexed.defs)
+        pending.push(...lexed.pieces)
       }
     }
-  }
-  const own = defs.join('\n')
-  const all = [options.definitions ?? '', own].filter((d) => d.trim() !== '').join('\n')
-  const usedBy = definitionPicker(all)
-  // What else changes how a block is drawn: MDX, and which extensions this page turned on.
-  const switches = `${mdx ? 1 : 0}${text.includes('$$') ? 1 : 0}${text.includes('$') ? 1 : 0}\n`
-  for (const p of pending) {
-    if (p.defs) {
-      const html = options.metaOnly ? '' : `<div class="link-defs">${escapeHtml(p.source)}</div>\n`
-      blocks.push({ from: p.from, to: p.to, html })
-      continue
+
+    if (canSnapshot) {
+      let firstUnclosedHtml = Infinity
+      const snapPieces = pending.map((p, i) => {
+        if (p.hasUnclosedHtml && firstUnclosedHtml === Infinity) firstUnclosedHtml = i
+        return stripForSnapshot(p)
+      })
+      lastSnapshot = { text, base, mask, notesKey, pieces: snapPieces, firstUnclosedHtml }
     }
-    // In front, a blank line apart, where a code fence left open at the end cannot swallow them; and
-    // only the ones this block may use, so a file with many references is not parsed again per block.
-    const used = usedBy(p.source)
-    const markdown = used ? `${used}\n\n${p.source}` : p.source
-    if (options.metaOnly) {
-      // A footnote's text can hold a heading too, after its `[^1]:`.
-      if (hasHeadingLine(markdown) || markdown.includes('[^')) {
-        // Footnote marks change how a heading's text is read, and depend on the page: not kept.
-        const key = markdown.includes('[^') ? null : switches + markdown
-        let found = key === null ? undefined : blockHeadings.get(key)
-        if (!found) {
-          found = collectHeadings(md.lexer(markdown))
-          if (key !== null && key.length < 100_000) {
-            if (blockHeadings.size >= MAX_HEADING_BLOCKS) blockHeadings.delete(blockHeadings.keys().next().value!)
-            blockHeadings.set(key, found)
+
+    const own = defs.join('\n')
+    const all = extDefs.trim() !== '' ? (own !== '' ? `${extDefs}\n${own}` : extDefs) : own
+    const hasDefs = all !== ''
+    const usedBy = hasDefs ? definitionPicker(all) : null
+    // What else changes how a block is drawn: MDX, and which extensions this page turned on (without notes bit).
+    const switches = `${mask & 31}\n`
+    const hasNotes = notes.number.size > 0
+    const queueMaps = new WeakMap<InlineQueue, Map<Token[], string>>()
+    const getInlineSrc = (queue: InlineQueue): Map<Token[], string> => {
+      let map = queueMaps.get(queue)
+      if (!map) {
+        map = new Map()
+        for (const entry of queue) map.set(entry.tokens, entry.src)
+        queueMaps.set(queue, map)
+      }
+      return map
+    }
+    const defsFor = (p: Piece): string => {
+      if (!usedBy) return ''
+      const t = p.tokenType
+      if (t === 'code' || t === 'hr' || t === 'mathBlock') return ''
+      return usedBy(p.source)
+    }
+
+    for (const p of pending) {
+      if (p.defs) {
+        const html = options.metaOnly ? '' : `<div class="link-defs">${escapeHtml(p.source)}</div>\n`
+        blocks.push({ from: p.from, to: p.to, html })
+        continue
+      }
+      if (options.metaOnly) {
+        const hasHead =
+          p.knownHasHeading !== undefined
+            ? p.knownHasHeading
+            : hasHeadingLine(p.source) || (hasNotes && p.source.includes('[^'))
+        if (hasHead) {
+          const used = defsFor(p)
+          const markdown = used ? `${used}\n\n${p.source}` : p.source
+          const key = hasNotes && markdown.includes('[^') ? null : switches + markdown
+          const single = key !== null && p.knownSingleHeading ? singleHeadings.get(key) : undefined
+          if (single) {
+            addHeadingText(single.plain, single.depth)
+          } else {
+            let found = key === null ? undefined : blockHeadings.get(key)
+            if (!found) {
+              if (p.token && p.inlineQueue) {
+                hydrateToken(p.token, inlineLexer, getInlineSrc(p.inlineQueue))
+                found = collectHeadings([p.token])
+              } else {
+                found = collectHeadings(md.lexer(markdown))
+              }
+              if (key !== null && key.length < 100_000) {
+                if (blockHeadings.size >= MAX_HEADING_BLOCKS) blockHeadings.delete(blockHeadings.keys().next().value!)
+                blockHeadings.set(key, found)
+              }
+            }
+            for (const h of found) addHeadingText(h.plain, h.depth)
           }
         }
-        for (const h of found) addHeadingText(h.plain, h.depth)
+        blocks.push({ from: p.from, to: p.to, html: '' })
+        continue
       }
-      blocks.push({ from: p.from, to: p.to, html: '' })
-      continue
+
+      const used = defsFor(p)
+      const markdown = used ? `${used}\n\n${p.source}` : p.source
+      const hasNote = hasNotes && markdown.includes('[^')
+
+      // Standalone heading blocks: cache their parsed inner HTML and plain text so redraws only renumber ids.
+      if (p.knownSingleHeading && !hasNote) {
+        const key = switches + markdown
+        let cached = singleHeadings.get(key)
+        if (!cached) {
+          let h: Tokens.Heading | undefined
+          if (p.token) {
+            if (p.inlineQueue) hydrateToken(p.token, inlineLexer, getInlineSrc(p.inlineQueue))
+            h = p.token as Tokens.Heading
+          } else {
+            const lexed = md.lexer(markdown)
+            h = lexed.find((t): t is Tokens.Heading => t.type === 'heading')
+          }
+          if (h) {
+            cached = { depth: h.depth, plain: plainText(h.tokens), inner: parser.parseInline(h.tokens) }
+            if (key.length < 100_000) {
+              if (singleHeadings.size >= MAX_HEADING_BLOCKS) singleHeadings.delete(singleHeadings.keys().next().value!)
+              singleHeadings.set(key, cached)
+            }
+          }
+        }
+        if (cached) {
+          const id = addHeadingText(cached.plain, cached.depth)
+          blocks.push({ from: p.from, to: p.to, html: formatHeading(cached.depth, id, cached.inner) })
+          continue
+        }
+      }
+
+      const hasHead = p.knownHasHeading !== undefined ? p.knownHasHeading : hasHeadingLine(markdown)
+      const pageWide = hasHead || hasNote
+      const parse = (): string => {
+        if (p.token) {
+          if (p.inlineQueue) hydrateToken(p.token, inlineLexer, getInlineSrc(p.inlineQueue))
+          return parser.parse([p.token])
+        }
+        return md.parse(markdown, { async: false }) as string
+      }
+      const cacheKey = switches + (p.cacheTag ?? '') + markdown
+      blocks.push({ from: p.from, to: p.to, html: pageWide ? parse() : cachedBlockHtml(cacheKey, parse) })
     }
-    const parse = (): string => md.parse(markdown, { async: false }) as string
-    const pageWide = hasHeadingLine(markdown) || markdown.includes('[^')
-    blocks.push({ from: p.from, to: p.to, html: pageWide ? parse() : cachedBlockHtml(switches + markdown, parse) })
-  }
-  blocks.sort((a, b) => a.from - b.from)
-  // A piece of a file is not counted.
-  const words = options.definitions === undefined ? countFileWords(body) : 0
-  return { blocks, toc, words, definitions: own }
+    blocks.sort((a, b) => a.from - b.from)
+    // A piece of a file is not counted.
+    const words = options.definitions === undefined ? countFileWords(body) : 0
+    return { blocks, toc, words, definitions: own }
+  })
 }
