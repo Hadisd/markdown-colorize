@@ -18,6 +18,9 @@ function mount(file: string, options: { delay?: number; broken?: boolean; short?
   const scroll = document.createElement('div')
   scroll.style.cssText = 'height:300px;width:600px;overflow:auto;overflow-anchor:none'
   const content = document.createElement('article')
+  const part = document.createElement('div')
+  part.className = 'part'
+  content.append(part)
   scroll.append(content)
   for (let i = 0; i < 60; i++) {
     const block = document.createElement('div')
@@ -25,7 +28,7 @@ function mount(file: string, options: { delay?: number; broken?: boolean; short?
     setSpan(block, i * 100, i * 100 + 98)
     block.style.height = options.short ? '10px' : '80px'
     block.textContent = `Paragraph ${i}`
-    content.append(block)
+    part.append(block)
   }
   document.body.append(scroll)
   // Distinct files intentionally have identical content: path identity must isolate them.
@@ -40,8 +43,8 @@ function mount(file: string, options: { delay?: number; broken?: boolean; short?
     scroll.scrollTop = top
     await pause()
   }
-  const offset = (index: number) => content.children[index].getBoundingClientRect().top - scroll.getBoundingClientRect().top
-  return { scroll, content, move, offset, close() { tracker.dispose(); scroll.remove() } }
+  const offset = (index: number) => part.children[index].getBoundingClientRect().top - scroll.getBoundingClientRect().top
+  return { scroll, content: part, move, offset, close() { tracker.dispose(); scroll.remove() } }
 }
 
 async function run() {

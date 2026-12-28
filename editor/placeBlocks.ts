@@ -29,7 +29,7 @@ export function longestRising(list: number[]): number[] {
 /** The element for a block. Its HTML is parsed inside it, on its own: a stray </div> or a <div> never
  *  closed in the file's raw HTML then ends with the block, instead of cutting it short or taking the
  *  blocks after it in. */
-export function blockElement(b: Drawn): HTMLElement {
+function blockElement(b: Drawn): HTMLElement {
   const el = document.createElement('div')
   el.className = 'blk'
   el.tabIndex = -1

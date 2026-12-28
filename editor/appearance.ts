@@ -1,6 +1,7 @@
 // How the page looks: theme, width, color strength and fonts, from the toolbar and from Settings.
 import { renderDiagrams } from './diagrams'
 import { icon } from './icon'
+import { recolor } from './layOutLater'
 import { fontOf, fontStack, readPrefs, type Prefs } from './prefs'
 import type { Shell } from './shell'
 
@@ -19,7 +20,7 @@ export function mountAppearance(o: {
   /** Web images were turned on or off in Settings. */
   remoteImagesChanged: () => void
 }): void {
-  const { prefs, shell: { docEl, outline, outlineBtn, widthBtn, paletteBtn, themeBtn } } = o
+  const { prefs, shell: { scroll, docEl, outline, outlineBtn, widthBtn, paletteBtn, themeBtn } } = o
   let themeIcon = '' // the theme shown now
   let lastLook = ''
   let { orcaFont } = o
@@ -83,7 +84,7 @@ export function mountAppearance(o: {
   themeBtn.addEventListener('click', () => {
     prefs.mode = themeIcon === 'dark' ? 'light' : 'dark'
     remember('themeMode', prefs.mode)
-    applyPrefs()
+    recolor(scroll, docEl, applyPrefs)
   })
   widthBtn.addEventListener('click', () => {
     prefs.wide = !prefs.wide
@@ -93,7 +94,7 @@ export function mountAppearance(o: {
   paletteBtn.addEventListener('click', () => {
     prefs.vivid = !prefs.vivid
     remember('colorStyle', prefs.vivid ? 'vivid' : 'dim')
-    applyPrefs()
+    recolor(scroll, docEl, applyPrefs)
   })
   applyPrefs()
   // Orca switching its theme (or rewriting <html>'s classes) must not undo "Auto", "Dark" or "Light".

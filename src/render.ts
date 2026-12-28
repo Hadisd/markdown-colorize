@@ -56,6 +56,8 @@ type Piece = {
   knownHasHeading?: boolean
   knownSingleHeading?: boolean
   hasUnclosedHtml?: boolean
+  /** The link definitions this piece holds: a `defs` piece, HTML joined around some, or a quote or list. */
+  defSources?: string[]
   defLinks?: Links
 }
 
@@ -85,6 +87,16 @@ const hasBlankLineBetween = (text: string, aEnd: number, bStart: number): boolea
   return nl2 >= 0 && nl2 < bStart
 }
 
+/** The link definitions written inside a quote, list or note. They count for the whole page. */
+const nestedDefs = (token: Token, out: Tokens.Def[] = []): Tokens.Def[] => {
+  const inside = token.type === 'list' ? (token as Tokens.List).items : 'tokens' in token ? (token.tokens ?? []) : []
+  for (const child of inside) {
+    if (child.type === 'def') out.push(child as Tokens.Def)
+    else nestedDefs(child, out)
+  }
+  return out
+}
+
 /** Lexes a single Markdown slice starting at `sliceOffset` in `text`, returning pieces and def links. */
 const lexSegment = (
   md: Marked,
@@ -96,6 +108,7 @@ const lexSegment = (
   const tokens = segLexer.blockTokens(segText, segLexer.tokens)
   let at = 0
   let fits = true
+  const hasLinks = Object.keys(segLexer.tokens.links).length > 0
   const found: Piece[] = []
   const defs: string[] = []
   let defStart = -1
@@ -107,7 +120,7 @@ const lexSegment = (
     const written = raw.trim()
     if (written !== '') {
       const from = sliceOffset + defStart + raw.length - raw.trimStart().length
-      found.push({ from, to: from + written.length, source: written, defs: true, defLinks })
+      found.push({ from, to: from + written.length, source: written, defs: true, defSources: [written], defLinks })
       defs.push(written)
     }
     defStart = defEnd = -1
@@ -132,17 +145,27 @@ const lexSegment = (
       const trimmed = token.raw.trimEnd()
       const from = sliceOffset + start
       const isHtml = token.type === 'html'
+      // Blocks are kept by their trimmed text. One whose token also holds the space after it is read
+      // again from that text, or its HTML would depend on which draw came first.
+      const holdsSpace =
+        /[ \t]/.test(token.raw.slice(trimmed.length)) || (token.type === 'code' && (token as Tokens.Code).text.endsWith('\n'))
+      const inner = hasLinks ? nestedDefs(token) : []
+      const innerSources = inner.map((d) => d.raw.trim())
+      defs.push(...innerSources)
       found.push({
         from,
         to: from + trimmed.length,
         source: trimmed,
         html: isHtml,
-        token,
+        ...(!holdsSpace && { token, inlineQueue: segLexer.inlineQueue }),
         tokenType: token.type,
-        inlineQueue: segLexer.inlineQueue,
         knownHasHeading: tokenHasHeading(token),
         knownSingleHeading: token.type === 'heading',
-        hasUnclosedHtml: isHtml && openTags(trimmed) !== 0
+        hasUnclosedHtml: isHtml && openTags(trimmed) !== 0,
+        ...(inner.length > 0 && {
+          defSources: innerSources,
+          defLinks: Object.fromEntries(inner.map((d) => [d.tag, segLexer.tokens.links[d.tag]]))
+        })
       })
     }
     at = start + token.raw.length
@@ -170,8 +193,24 @@ const stripForSnapshot = (p: Piece): Piece => ({
   knownHasHeading: p.knownHasHeading,
   knownSingleHeading: p.knownSingleHeading,
   hasUnclosedHtml: p.hasUnclosedHtml,
+  defSources: p.defSources,
   defLinks: p.defLinks
 })
+
+/** Each $$ in `text`, with whether it starts and ends its line: all that decides which ones pair up. */
+const dollarMarks = (text: string): string =>
+  text.includes('$$') ? Array.from(text.matchAll(/(^|\n)?\$\$([ \t]*(?:\n|$))?/g), (m) => `${m[1] !== undefined}${m[2] !== undefined}`).join() : ''
+
+/** The link definitions in `pieces`, in page order; the first one of a name wins. */
+const definitionsOf = (pieces: Piece[]): { defs: string[]; links: Links } => {
+  const defs: string[] = []
+  const links: Links = Object.create(null)
+  for (const { defSources, defLinks } of pieces) {
+    if (defSources) for (const source of defSources) defs.push(source)
+    for (const tag in defLinks) if (!(tag in links)) links[tag] = defLinks[tag]
+  }
+  return { defs, links }
+}
 
 /** Reuses unchanged prefix and suffix block lexing from the last whole-file render when safe. */
 const tryIncremental = (
@@ -184,15 +223,7 @@ const tryIncremental = (
   const prev = lastSnapshot
   if (!prev || prev.mask !== mask || prev.notesKey !== notesKey || prev.base !== base) return null
   if (text === prev.text) {
-    const defs: string[] = []
-    const links: Links = Object.create(null)
-    for (const p of prev.pieces) {
-      if (p.defs) {
-        defs.push(p.source)
-        if (p.defLinks) for (const tag in p.defLinks) if (!(tag in links)) links[tag] = p.defLinks[tag]
-      }
-    }
-    return { pieces: prev.pieces, defs, links }
+    return { pieces: prev.pieces, ...definitionsOf(prev.pieces) }
   }
   const { start, end } = commonEnds(prev.text, text)
   // Front matter changes or edits near column 0 that could create/break front matter lex in full.
@@ -255,10 +286,15 @@ const tryIncremental = (
   const midTo = hasSuffix ? oldPieces[sentinel].to + delta : text.length
   if (midTo < midFrom) return null
   const midSlice = text.slice(midFrom, midTo)
+  // A $$ block runs to the next $$, however far away, so one that comes, goes or moves on its line can
+  // change any block.
+  if (dollarMarks(midSlice) !== dollarMarks(prev.text.slice(midFrom, midTo - delta))) return null
   const relexed = lexSegment(md, midSlice, midFrom, text)
   if (!relexed.fits) return null
   // Any unclosed/unbalanced HTML tag in the edited region could pair with tags in prefix or suffix.
+  // So could a $$ that no formula here has used.
   for (const p of relexed.pieces) {
+    if (p.tokenType !== 'mathBlock' && p.source.includes('$$')) return null
     if (p.hasUnclosedHtml || (p.html && openTags(p.source) !== 0)) return null
   }
   if (hasSuffix) {
@@ -269,39 +305,15 @@ const tryIncremental = (
     }
   }
 
-  const pieces: Piece[] = []
-  const defs: string[] = []
-  const links: Links = Object.create(null)
-  const addDefLinks = (dl: Links | undefined): void => {
-    if (!dl) return
-    for (const tag in dl) if (!(tag in links)) links[tag] = dl[tag]
-  }
-  for (let i = 0; i < prefixCount; i++) {
-    const p = oldPieces[i]
-    pieces.push(p)
-    if (p.defs) {
-      defs.push(p.source)
-      addDefLinks(p.defLinks)
-    }
-  }
-  for (const p of relexed.pieces) {
-    pieces.push(p)
-    if (p.defs) {
-      defs.push(p.source)
-      addDefLinks(p.defLinks)
-    }
-  }
+  const pieces = oldPieces.slice(0, prefixCount)
+  for (const p of relexed.pieces) pieces.push(p)
   if (hasSuffix) {
     for (let i = sentinel + 1; i < oldPieces.length; i++) {
       const p = oldPieces[i]
       pieces.push({ ...p, from: p.from + delta, to: p.to + delta })
-      if (p.defs) {
-        defs.push(p.source)
-        addDefLinks(p.defLinks)
-      }
     }
   }
-  return { pieces, defs, links }
+  return { pieces, ...definitionsOf(pieces) }
 }
 
 /**
@@ -322,7 +334,14 @@ const joinWrappingHtml = (pieces: Piece[], text: string): Piece[] => {
       }
     }
     if (j > i && depth <= 0) {
-      out.push({ from: pieces[i].from, to: pieces[j].to, source: text.slice(pieces[i].from, pieces[j].to) })
+      const source = text.slice(pieces[i].from, pieces[j].to)
+      const { defs, links } = definitionsOf(pieces.slice(i, j + 1))
+      out.push({
+        from: pieces[i].from,
+        to: pieces[j].to,
+        source,
+        ...(defs.length > 0 && { defSources: defs, defLinks: links })
+      })
       i = j
     } else {
       out.push(pieces[i])
@@ -368,14 +387,13 @@ const tokenHasHeading = (token: Token): boolean => {
 }
 
 /** Hydrates only the inline tokens belonging to a single uncached block token, skipping re-block-lexing. */
-const hydrateToken = (token: Token, lexer: InstanceType<Marked['Lexer']>, inlineSrc: Map<Token[], string>): void => {
+const fillInline = (token: Token, lexer: InstanceType<Marked['Lexer']>, inlineSrc: Map<Token[], string>): void => {
   if (token.type === 'table') {
     const t = token as Tokens.Table
     for (const cell of t.header) {
       const src = inlineSrc.get(cell.tokens)
       if (src !== undefined) {
         inlineSrc.delete(cell.tokens)
-        lexer.state.inRawBlock = false
         lexer.inlineTokens(src, cell.tokens)
       }
     }
@@ -384,7 +402,6 @@ const hydrateToken = (token: Token, lexer: InstanceType<Marked['Lexer']>, inline
         const src = inlineSrc.get(cell.tokens)
         if (src !== undefined) {
           inlineSrc.delete(cell.tokens)
-          lexer.state.inRawBlock = false
           lexer.inlineTokens(src, cell.tokens)
         }
       }
@@ -393,7 +410,7 @@ const hydrateToken = (token: Token, lexer: InstanceType<Marked['Lexer']>, inline
   }
   if (token.type === 'list') {
     for (const item of (token as Tokens.List).items) {
-      for (const child of item.tokens) hydrateToken(child, lexer, inlineSrc)
+      for (const child of item.tokens) fillInline(child, lexer, inlineSrc)
     }
     return
   }
@@ -401,12 +418,19 @@ const hydrateToken = (token: Token, lexer: InstanceType<Marked['Lexer']>, inline
     const src = inlineSrc.get(token.tokens)
     if (src !== undefined) {
       inlineSrc.delete(token.tokens)
-      lexer.state.inRawBlock = false
       lexer.inlineTokens(src, token.tokens)
     } else {
-      for (const child of token.tokens) hydrateToken(child, lexer, inlineSrc)
+      for (const child of token.tokens) fillInline(child, lexer, inlineSrc)
     }
   }
+}
+
+/** Fills in one block. The lexer is shared by the page, so what a block leaves open (an <a> or <pre>
+ *  without its closing tag) is forgotten first: it would stop the links in every block after it. */
+const hydrateToken = (token: Token, lexer: InstanceType<Marked['Lexer']>, inlineSrc: Map<Token[], string>): void => {
+  lexer.state.inLink = false
+  lexer.state.inRawBlock = false
+  fillInline(token, lexer, inlineSrc)
 }
 
 // The headings of a block, by its Markdown, so the outline pass after each edit parses only the

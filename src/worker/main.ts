@@ -33,7 +33,7 @@ export type ImageAnswer =
   | { status: 'unchanged'; etag: string }
   | { status: 'data'; mime: string; size: number; etag: string; data: string; done: boolean }
 
-export type OpenAnswer = { status: 'opened' | 'missing' | 'failed' | 'same' }
+type OpenAnswer = { status: 'opened' | 'missing' | 'failed' | 'same' }
 
 const MISSING: ImageAnswer = { status: 'missing' }
 

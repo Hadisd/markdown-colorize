@@ -510,3 +510,38 @@ test('incremental block rendering matches a cold render across adversarial edits
     assert.deepEqual(incMeta, refMeta, `meta edit ${i}`)
   }
 })
+
+// ---- a redraw after an edit reuses blocks; it must give what a first draw gives ----
+
+const afterEdit = (before: string, after: string): string[] => {
+  renderBlocks(before, {})
+  return renderBlocks(after, {}).blocks.map((b) => b.html)
+}
+const FOUR = 'One\n\nTwo\n\nThree\n\nFour'
+
+test('an <a> that is never closed does not stop the links in later blocks', () => {
+  const html = renderBlocks('Read <a href="q">this\n\nSee http://open.tag', {}).blocks[1].html
+  assert.match(html, /<a href="http:\/\/open\.tag"/)
+})
+
+test('link definitions inside <details> survive an edit elsewhere', () => {
+  const page = (first: string): string =>
+    `${first}\n\n${FOUR}\n\n<details>\n\n[wrapped]: http://x.y\n\n</details>\n\n${FOUR}\n\nSee [it][wrapped].\n\nLast`
+  assert.match(afterEdit(page('Start'), page('Starts')).at(-2)!, /<a href="http:\/\/x\.y"/)
+})
+
+test('link definitions inside a quote or a list count for the whole page, also after an edit', () => {
+  for (const holder of ['> [inside]: http://x.y', '- [inside]: http://x.y']) {
+    const page = (first: string): string => `${first}\n\n${FOUR}\n\n${holder}\n\n${FOUR}\n\nSee [it][inside].\n\nLast`
+    for (const html of [renderBlocks(page('A')).blocks.map((b) => b.html), afterEdit(page('B'), page('Bc'))]) {
+      assert.match(html.at(-2)!, /<a href="http:\/\/x\.y"/)
+    }
+  }
+})
+
+test('a $$ typed far below closes the formula above it', () => {
+  const page = (end: string): string => `${FOUR}\n\ntext\n$$ a\n\n${FOUR}\n\nb${end}\n\nLast`
+  const html = afterEdit(page(''), page(' $$'))
+  assert.ok(html.some((h) => h.includes('math-block')))
+  assert.equal(html.length, 7)
+})

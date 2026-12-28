@@ -1,6 +1,6 @@
 // Fonts are plugin settings (Settings → Plugins → Markdown Colorize); with no code font set there,
 // code uses the font of Orca's own editor. The toolbar buttons write the same settings.
-export type Mode = 'auto' | 'dark' | 'light'
+type Mode = 'auto' | 'dark' | 'light'
 export type Prefs = {
   outline: boolean
   vivid: boolean

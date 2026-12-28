@@ -1,7 +1,7 @@
 // Regression tests for what keeps long files fast. Run `npm run test:browser`, then open the printed URL.
 import { blockAt, blockNear, blocksInView, blocksOf, firstShownBlockBelow, insertBlock, nextBlock, previousBlock, spanOf, tidyParts } from '../editor/blocks'
 import { mountFind } from '../editor/find'
-import { layOutLater } from '../editor/layOutLater'
+import { layOutLater, recolor } from '../editor/layOutLater'
 import { partAtSource } from '../editor/partialEdit'
 import { trackPress } from '../editor/press'
 import { renderBlocks } from '../src/render'
@@ -58,6 +58,9 @@ async function restOfThePage() {
   window.dispatchEvent(new Event('pointerdown'))
   equal(waiting(), 0, 'after a press')
   draw()
+  window.dispatchEvent(new Event('wheel'))
+  equal(waiting(), 9, 'a turn of the wheel does not lay out the rest at once')
+  draw()
   const deadline = Date.now() + 5000
   while (waiting() > 0 && Date.now() < deadline) await pause(20)
   equal(waiting(), 0, 'after a while')
@@ -71,6 +74,31 @@ async function restOfThePage() {
   const mid = all[150].getBoundingClientRect()
   equal(firstShownBlockBelow(docEl, mid.top - 1) === all[150], true, 'firstShownBlockBelow')
   equal(blockNear(docEl, mid.left + 2, mid.top + 2)?.blk === all[150], true, 'blockNear')
+  close()
+}
+
+/** New colors reach the parts in sight at once and the others soon after, and nothing moves. */
+async function newColors() {
+  const { scroll, docEl, placer, close } = page()
+  scroll.style.cssText = 'height:300px;overflow:auto'
+  const style = document.head.appendChild(document.createElement('style'))
+  style.textContent = '.part.later { content-visibility: auto; contain-intrinsic-size: auto 2400px } .tint .blk { color: rgb(1, 2, 3) }'
+  placer.place(renderBlocks(lines(400, (i) => `Paragraph ${i}\n`)).blocks)
+  const reading = blocksOf(docEl)[200]
+  scroll.scrollTop = 0
+  scroll.scrollTop = reading.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+  const place = () => [Math.round(reading.getBoundingClientRect().top), scroll.scrollHeight]
+  const before = place()
+  let changed = 0
+  recolor(scroll, docEl, () => { changed++; docEl.classList.add('tint') })
+  const waiting = () => docEl.querySelectorAll('.later').length
+  equal([changed, waiting() > 4, reading.closest('.later')], [1, true, null], 'parts out of sight wait')
+  equal([place()[0], Math.abs(place()[1] - before[1]) < 40], [before[0], true], 'right after the change')
+  const deadline = Date.now() + 5000
+  while (waiting() > 0 && Date.now() < deadline) await pause(20)
+  equal([waiting(), place(), docEl.querySelectorAll('.part[style*="contain"]').length], [0, before, 0], 'after a while')
+  equal(getComputedStyle(blocksOf(docEl)[399]).color, 'rgb(1, 2, 3)', 'the last block')
+  style.remove()
   close()
 }
 
@@ -156,4 +184,4 @@ function readingOn() {
   close()
 }
 
-void runAll({ parts, 'the rest of the page': restOfThePage, 'find in long code': findInLongCode, 'lines in boxes': linesInBoxes, 'reading on': readingOn })
+void runAll({ parts, 'the rest of the page': restOfThePage, 'new colors': newColors, 'find in long code': findInLongCode, 'lines in boxes': linesInBoxes, 'reading on': readingOn })

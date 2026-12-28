@@ -92,7 +92,7 @@ export const tidyParts = (docEl: Element, held?: Element): void => {
 }
 
 /** How many of `list` come before the first one `isPast` holds for; it holds for all that follow. */
-export const countBefore = <T>(list: readonly T[], isPast: (item: T) => boolean): number => {
+export const countBefore = <T>(list: ArrayLike<T>, isPast: (item: T) => boolean): number => {
   let lo = 0
   let hi = list.length
   while (lo < hi) {
@@ -128,8 +128,6 @@ export const blockAt = (docEl: Element, at: number, includeEnd = false): HTMLEle
     return cand && matches(cand) ? (cand as HTMLElement) : undefined
   }
   const top = docEl.children
-  if (top.length === 0) return undefined
-  if (!isPart(top[0])) return searchChildren(docEl)
   // Binary search `.part` containers by their last block's `to` offset.
   let lo = 0
   let hi = top.length
@@ -178,27 +176,10 @@ const lastShownIn = (parent: Element): HTMLElement | null => {
   return null
 }
 
-/** Binary search over an HTMLCollection without allocating an array. */
-const countBeforeEl = (list: HTMLCollection, isPast: (item: Element) => boolean): number => {
-  let lo = 0
-  let hi = list.length
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (isPast(list[mid])) hi = mid
-    else lo = mid + 1
-  }
-  return lo
-}
-
 /** The first visible block whose bottom is strictly below `top`, or the last visible block if none. */
 export const firstShownBlockBelow = (docEl: Element, top: number): HTMLElement | undefined => {
   const children = docEl.children
-  if (children.length === 0) return undefined
-  if (!isPart(children[0])) {
-    const blocks = shownBlocks(docEl)
-    return blocks[countBefore(blocks, (b) => b.getBoundingClientRect().bottom > top)] ?? blocks.at(-1)
-  }
-  const startPart = countBeforeEl(children, (p) => p.getBoundingClientRect().bottom > top)
+  const startPart = countBefore(children, (p) => p.getBoundingClientRect().bottom > top)
   for (let p = startPart; p < children.length; p++) {
     const part = children[p]
     for (let i = 0; i < part.children.length; i++) {
@@ -216,16 +197,8 @@ export const firstShownBlockBelow = (docEl: Element, top: number): HTMLElement |
 /** The blocks that can be seen in `view`, a box in window coordinates. */
 export const blocksInView = (docEl: Element, view: DOMRect): HTMLElement[] => {
   const children = docEl.children
-  if (children.length === 0) return []
-  if (!isPart(children[0])) {
-    const blocks = shownBlocks(docEl)
-    return blocks.slice(
-      countBefore(blocks, (b) => b.getBoundingClientRect().bottom > view.top),
-      countBefore(blocks, (b) => b.getBoundingClientRect().top >= view.bottom)
-    )
-  }
-  const firstPart = countBeforeEl(children, (p) => p.getBoundingClientRect().bottom > view.top)
-  const endPart = countBeforeEl(children, (p) => p.getBoundingClientRect().top >= view.bottom)
+  const firstPart = countBefore(children, (p) => p.getBoundingClientRect().bottom > view.top)
+  const endPart = countBefore(children, (p) => p.getBoundingClientRect().top >= view.bottom)
   const out: HTMLElement[] = []
   for (let p = firstPart; p < endPart; p++) {
     const part = children[p]
@@ -246,7 +219,7 @@ export const neighborOf = (box: Element, direction: 'up' | 'down'): HTMLElement 
   return target && !target.classList.contains('blk-empty') ? target : null
 }
 
-export type Near = { blk: HTMLElement; caretX: number; place?: 'start' | 'end' }
+type Near = { blk: HTMLElement; caretX: number; place?: 'start' | 'end' }
 /** A press beside or between blocks (their margins belong to the page, not to a block) is for the
  *  nearest block: its start from above, its end from below, the line at that height from the side.
  *  Below the last block there is none, and a press there starts a new block at the end of the file. */
@@ -254,18 +227,8 @@ export const blockNear = (docEl: Element, x: number, y: number): Near | null => 
   const near = (blk: HTMLElement, box: DOMRect, place?: 'start' | 'end'): Near =>
     ({ blk, caretX: Math.min(Math.max(x, box.left + 1), box.right - 1), place })
   const children = docEl.children
-  if (children.length === 0) return null
-  if (!isPart(children[0])) {
-    const blocks = shownBlocks(docEl)
-    const at = countBefore(blocks, (b) => b.getBoundingClientRect().bottom >= y)
-    if (at === blocks.length) return null
-    const below = blocks[at].getBoundingClientRect()
-    const above = blocks[at - 1]?.getBoundingClientRect()
-    if (y >= below.top) return near(blocks[at], below)
-    return above && y - above.bottom <= below.top - y ? near(blocks[at - 1], above, 'end') : near(blocks[at], below, 'start')
-  }
   // Find the first part whose bottom is >= y, then inspect only that part (and its preceding visible block).
-  let p = countBeforeEl(children, (part) => part.getBoundingClientRect().bottom >= y)
+  let p = countBefore(children, (part) => part.getBoundingClientRect().bottom >= y)
   let belowBlk: HTMLElement | null = null
   let belowRect: DOMRect | null = null
   let aboveBlk: HTMLElement | null = null
