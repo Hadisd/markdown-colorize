@@ -19,11 +19,13 @@ export function mountShell() {
   // One button for the theme: it shows a sun in dark mode and a moon in light mode, the theme a
   // click switches to. "Auto" (follow Orca) stays the default in Settings until it is clicked.
   const themeBtn = el('button', { type: 'button', class: 'icon' })
+  const sizeBtn = el('button', { type: 'button', class: 'icon' })
+  sizeBtn.innerHTML = icon('<path d="M1 12.5 3.25 7l2.25 5.5M1.8 10.7h2.9M6.8 12.5 10.9 2.5 15 12.5M8.2 9.2h5.4"/>')
   // Fold all (chevrons pointing in) or Unfold all (pointing out), whichever the page can do next.
   const foldAllBtn = el('button', { type: 'button', class: 'icon' })
   foldAllBtn.hidden = true
   // Outline last, at the right edge, beside the outline it opens.
-  bar.append(info, el('span', { class: 'grow' }), themeBtn, widthBtn, paletteBtn, foldAllBtn, outlineBtn)
+  bar.append(info, el('span', { class: 'grow' }), themeBtn, sizeBtn, widthBtn, paletteBtn, foldAllBtn, outlineBtn)
   const main = el('div', { id: 'main' })
   const scroll = el('div', { id: 'scroll' })
   const docEl = el('article', { id: 'doc' })
@@ -32,5 +34,5 @@ export function mountShell() {
   main.append(scroll, outline)
   shell.append(bar, main)
   document.body.append(shell)
-  return { bar, info, main, scroll, docEl, outline, outlineBtn, widthBtn, paletteBtn, themeBtn, foldAllBtn }
+  return { bar, info, main, scroll, docEl, outline, outlineBtn, widthBtn, paletteBtn, themeBtn, sizeBtn, foldAllBtn }
 }

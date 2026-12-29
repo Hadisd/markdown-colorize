@@ -82,6 +82,17 @@ const themeVariables = (): Record<string, unknown> => {
 const errorNote = (what: string, error: unknown): HTMLElement =>
   el('div', { class: 'diagram-error' }, `${what}: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`)
 
+/** How far `block` is out of view. Its part tells: what a part out of sight holds is not laid out. */
+const distance = (block: Element): number => {
+  const { top, bottom } = (block.closest('.part') ?? block).getBoundingClientRect()
+  return Math.max(0, top - innerHeight, -bottom)
+}
+/** Takes the block nearest to the view out of `blocks`. */
+const takeNearest = (blocks: HTMLElement[]): HTMLElement => {
+  const all = blocks.map(distance)
+  return blocks.splice(all.indexOf(Math.min(...all)), 1)[0]
+}
+
 const MAX_DRAWN = 200
 let run = 0
 // Drawn SVG by diagram source. Clicking a block redraws the page around it; without this every
@@ -96,15 +107,7 @@ export async function renderDiagrams(root: HTMLElement, restyle = false): Promis
   if (restyle) {
     drawn.clear()
   }
-  const live = root.getElementsByClassName('diagram')
-  if (live.length === 0) {
-    return
-  }
-  const all: HTMLElement[] = []
-  for (let i = 0; i < live.length; i++) {
-    const node = live[i] as HTMLElement
-    if (node.hasAttribute('data-src')) all.push(node)
-  }
+  const all = Array.from(root.querySelectorAll<HTMLElement>('.diagram[data-src]'))
   if (restyle) {
     // Old drawings stay on screen until redrawn, but are marked stale, so a later call that
     // cancels this one still redraws them.
@@ -143,10 +146,8 @@ export async function renderDiagrams(root: HTMLElement, restyle = false): Promis
       flowchart: { htmlLabels: true }
     })
     let n = 0
-    for (const block of blocks) {
-      if (mine !== run) {
-        return
-      }
+    while (blocks.length > 0) {
+      const block = takeNearest(blocks) // what the reader looks at comes first
       const source = block.getAttribute('data-src') ?? ''
       const id = `mmd-${mine}-${n++}`
       try {
@@ -172,6 +173,10 @@ export async function renderDiagrams(root: HTMLElement, restyle = false): Promis
         block.replaceChildren(errorNote('Diagram error', error), pre)
         block.classList.add('failed')
         block.classList.remove('stale')
+      }
+      await new Promise((goOn) => setTimeout(goOn)) // the page can scroll between two
+      if (mine !== run) {
+        return
       }
     }
   } catch (error) {

@@ -163,36 +163,21 @@ import { readFile, stat as stat2 } from "node:fs/promises";
 // editor/fingerprint.ts
 var hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
 function fingerprintText(text) {
-  const n = text.length;
-  let i = n > 0 && text.charCodeAt(0) === 65279 ? 1 : 0;
+  const plain = (text.charCodeAt(0) === 65279 ? text.slice(1) : text).replace(/\r\n?/g, "\n");
   let h1 = 3735928559;
   let h2 = 1103547991;
-  let length;
-  if (!text.includes("\r")) {
-    length = n - i;
-    for (; i < n; i++) {
-      const c = text.charCodeAt(i);
-      h1 = Math.imul(h1 ^ c, 2654435761);
-      h2 = Math.imul(h2 ^ c, 1597334677);
-    }
-  } else {
-    length = 0;
-    while (i < n) {
-      let c = text.charCodeAt(i++);
-      if (c === 13) {
-        if (i < n && text.charCodeAt(i) === 10) i++;
-        c = 10;
-      }
-      h1 = Math.imul(h1 ^ c, 2654435761);
-      h2 = Math.imul(h2 ^ c, 1597334677);
-      length++;
-    }
+  for (let i = 0; i < plain.length; i++) {
+    const c = plain.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
   }
   h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507);
   h1 ^= Math.imul(h2 ^ h2 >>> 13, 3266489909);
   h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507);
   h2 ^= Math.imul(h1 ^ h1 >>> 13, 3266489909);
-  return { length, hash: hex(h2) + hex(h1) };
+  let lines = 0;
+  for (let i = plain.indexOf("\n"); i >= 0; i = plain.indexOf("\n", i + 1)) lines++;
+  return { length: plain.length, hash: hex(h2) + hex(h1), bytes: new TextEncoder().encode(plain).length, lines };
 }
 
 // src/worker/locate.ts
@@ -200,7 +185,7 @@ var BOM_BYTES = 3;
 var MAX_MATCHES = 8;
 var STAT_BATCH = 32;
 async function locateDocument(options) {
-  const { roots, fingerprint, bytes, lines = 0, listFiles } = options;
+  const { roots, fingerprint: { length, hash, bytes, lines }, listFiles } = options;
   const maxBytes = bytes + lines + BOM_BYTES;
   for (const root of roots) {
     const markdown = (await listFiles(root)).filter(isMarkdownPath);
@@ -219,7 +204,7 @@ async function locateDocument(options) {
           continue;
         }
         const other = fingerprintText(text);
-        if (other.length === fingerprint.length && other.hash === fingerprint.hash) {
+        if (other.length === length && other.hash === hash) {
           files.push(batch[j]);
           if (files.length >= MAX_MATCHES) {
             break;
@@ -621,9 +606,12 @@ function createImageService(deps) {
     const order = [...focused ? [focused] : [], ...roots.filter((r) => r !== focused).slice(0, MAX_OTHER_WORKSPACES)];
     const found = await locateDocument({
       roots: order,
-      fingerprint: { hash, length },
-      bytes,
-      lines: Number.isInteger(lines) && lines >= 0 ? lines : 0,
+      fingerprint: {
+        hash,
+        length,
+        bytes,
+        lines: Number.isInteger(lines) && lines >= 0 ? lines : 0
+      },
       listFiles
     });
     return found ?? { files: [], root: focused };

@@ -7,7 +7,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { renderBlocks } from '../src/render.ts'
-import { fingerprintText, textFingerprint, textSize } from '../editor/fingerprint.ts'
+import { fingerprintText } from '../editor/fingerprint.ts'
 import { createImageLoader, svgFillsWidth } from '../editor/images.ts'
 import { createImageService, type ImageAnswer } from '../src/worker/main.ts'
 import { CHUNK_BYTES } from '../src/worker/local.ts'
@@ -52,19 +52,14 @@ test('render: HTML that wraps blocks stays one element, as on GitHub', () => {
 
 test('fingerprint ignores line endings and a byte order mark', () => {
   assert.deepEqual(fingerprintText('\uFEFFa\r\nb\r\n'), fingerprintText('a\nb\n'))
-  assert.notDeepEqual(fingerprintText('a\nb\n'), fingerprintText('a\nc\n'))
-  // Single-pass textFingerprint matches reference TextEncoder + regex normalization on Unicode & surrogates.
-  const samples = [
+  assert.notEqual(fingerprintText('a\nb\n').hash, fingerprintText('a\nc\n').hash)
+  for (const text of [
     '', '\uFEFF', 'hello\r\nworld\rline3\n', 'café naïve 日本語 한국어 🌊🚀',
     '\uFEFFa\uD800b\uDC00c\r\n🌊\r', 'x'.repeat(500) + '—' + '👍'
-  ]
-  for (const s of samples) {
-    const norm = s.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
-    const wantBytes = new TextEncoder().encode(norm).length
-    const wantLines = (norm.match(/\n/g) ?? []).length
-    const got = textFingerprint(s)
-    assert.deepEqual({ length: got.length, bytes: got.bytes, lines: got.lines }, { length: norm.length, bytes: wantBytes, lines: wantLines }, JSON.stringify(s))
-    assert.deepEqual(textSize(s), { bytes: wantBytes, lines: wantLines })
+  ]) {
+    const plain = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+    const { length, bytes, lines } = fingerprintText(text)
+    assert.deepEqual([length, bytes, lines], [plain.length, Buffer.byteLength(plain), plain.split('\n').length - 1], JSON.stringify(text))
   }
 })
 
@@ -107,13 +102,11 @@ const workspace = () => {
   return { root, text, png, service, downloads, setRemote: (on: boolean) => (remoteOn = on) }
 }
 
-const bytesOf = (text: string): number => Buffer.byteLength(text)
-
 test('worker: finds the open document by its text', async () => {
   const { root, text, service } = workspace()
-  const where = await service.locate({ ...fingerprintText(text), bytes: bytesOf(text) })
+  const where = await service.locate(fingerprintText(text))
   assert.deepEqual(where, { root, files: [join(root, 'docs', 'readme.md')] })
-  const none = await service.locate({ ...fingerprintText('not here'), bytes: 8 })
+  const none = await service.locate(fingerprintText('not here'))
   assert.deepEqual(none, { root, files: [] })
   // Markdown files inside dot-directories like .github/ are found too (never .git/).
   const ghText = '# Contributing\n![Logo](logo.svg)\n'
@@ -125,8 +118,8 @@ test('worker: finds the open document by its text', async () => {
     host: { call: async (method: string) => (method === 'workspace.list' ? { workspaces: [{ path: root, hostId: 'local' }] } : null) },
     remoteAllowed: async () => false
   })
-  assert.deepEqual(await fresh.locate({ ...fingerprintText(ghText), ...textSize(ghText) }), { root, files: [ghFile] })
-  assert.deepEqual(await fresh.locate({ ...fingerprintText('# Secret git note\n'), ...textSize('# Secret git note\n') }), { root: null, files: [] })
+  assert.deepEqual(await fresh.locate(fingerprintText(ghText)), { root, files: [ghFile] })
+  assert.deepEqual(await fresh.locate(fingerprintText('# Secret git note\n')), { root: null, files: [] })
 })
 
 test('frame cache: resetRemote clears web images and misses without touching local images', async () => {
@@ -188,7 +181,7 @@ test('worker: finds the file whatever line endings the editor was given', async 
   const { root, text, service } = workspace() // the file on disk has \r\n
   const where = { root, files: [join(root, 'docs', 'readme.md')] }
   for (const given of [text, text.replace(/\r\n/g, '\n'), `\uFEFF${text}`]) {
-    assert.deepEqual(await service.locate({ ...fingerprintText(given), ...textSize(given) }), where)
+    assert.deepEqual(await service.locate(fingerprintText(given)), where)
   }
 })
 

@@ -2,6 +2,8 @@
 // for the release: closed on the press, the button or link under the pointer would slide away before the
 // release, and the click would be lost.
 
+import { jump } from './inView'
+
 export function trackPress(o: { main: HTMLElement; scroll: HTMLElement; docEl: HTMLElement }): {
   /** Runs `change` and scrolls so that the first of `nodes` still on the page stays where it is on screen. */
   holdStill(nodes: HTMLElement[], change: () => void): void
@@ -17,7 +19,10 @@ export function trackPress(o: { main: HTMLElement; scroll: HTMLElement; docEl: H
     const places = nodes.filter((node) => docEl.contains(node)).map((node) => ({ node, top: node.getBoundingClientRect().top }))
     change()
     const place = places.find(({ node }) => node.isConnected && node.getClientRects().length > 0) // a fold can hide it
-    if (place) scroll.scrollTop += place.node.getBoundingClientRect().top - place.top
+    if (place) jump(place.node, () => {
+      const by = place.node.getBoundingClientRect().top - place.top
+      if (Math.abs(by) > 0.5) scroll.scrollTop += by // setting it stops a glide
+    })
   }
   const whenReleased = (close: () => void): void => {
     if (pressedOn) waiting = close

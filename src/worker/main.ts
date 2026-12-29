@@ -95,9 +95,12 @@ export function createImageService(deps: {
     const order = [...(focused ? [focused] : []), ...roots.filter((r) => r !== focused).slice(0, MAX_OTHER_WORKSPACES)]
     const found = await locateDocument({
       roots: order,
-      fingerprint: { hash, length: length as number },
-      bytes: bytes as number,
-      lines: Number.isInteger(lines) && (lines as number) >= 0 ? (lines as number) : 0,
+      fingerprint: {
+        hash,
+        length: length as number,
+        bytes: bytes as number,
+        lines: Number.isInteger(lines) && (lines as number) >= 0 ? (lines as number) : 0
+      },
       listFiles
     })
     return found ?? { files: [], root: focused }

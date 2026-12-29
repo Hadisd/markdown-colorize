@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "markdown-colorize",
   "name": "Markdown Colorize",
-  "version": "1.6.3",
+  "version": "1.7.0",
   "description": "A colorful, editable view for Markdown and MDX files: colored headings, code, math, diagrams, images, badges and an outline. Click a block to edit it.",
   "license": "MIT",
   "repository": "https://github.com/Hadisd/markdown-colorize",
@@ -69,6 +69,15 @@
         "default": 15,
         "minimum": 11,
         "maximum": 28
+      },
+      {
+        "key": "textScale",
+        "title": "Text scale",
+        "description": "Percent of the text size. The slider in the toolbar sets it.",
+        "type": "integer",
+        "default": 100,
+        "minimum": 50,
+        "maximum": 200
       },
       {
         "key": "themeMode",

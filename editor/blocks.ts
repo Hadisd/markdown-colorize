@@ -4,8 +4,9 @@
 
 export type Span = { from: number; to: number }
 
-/** Blocks in a part; one that grew to twice this many is split. */
+/** Blocks in a part; one that grew to twice this many is split. A new part starts at a heading when it can. */
 const PART_SIZE = 40
+const MIN_PART = 25
 
 // Where each block is in the file. Not kept in attributes: an edit moves every block after it.
 const spans = new WeakMap<Element, Span>()
@@ -57,10 +58,15 @@ export const insertBlock = (docEl: Element, blk: Element, next: Element | null):
 /** Shows only `blocks`. */
 export const replaceBlocks = (docEl: Element, blocks: Element[]): void => {
   const page = document.createDocumentFragment()
-  for (let i = 0; i < blocks.length; i += PART_SIZE) {
-    const part = newPart()
-    part.append(...blocks.slice(i, i + PART_SIZE))
-    page.append(part)
+  let part = newPart()
+  let size = PART_SIZE
+  for (const blk of blocks) {
+    if (size >= PART_SIZE || (size >= MIN_PART && /^H[1-6]$/.test(blk.firstElementChild?.tagName ?? ''))) {
+      page.append((part = newPart()))
+      size = 0
+    }
+    part.append(blk)
+    size++
   }
   docEl.replaceChildren(page)
 }

@@ -37,7 +37,7 @@ export const CSS = `
 :root.force-light { --bg: #fbfbfe; --fg: #2b2f3a; color-scheme: light; }
 
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
-body { font-family: var(--md-text-font, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif); font-size: var(--md-size, 15px); line-height: 1.7; }
+body { font-family: var(--md-text-font, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif); font-size: 15px; line-height: 1.7; }
 #shell { display: flex; flex-direction: column; height: 100vh; }
 #bar { display: flex; flex-wrap: wrap; row-gap: 4px; align-items: center; gap: 8px; padding: 6px 14px; flex: none;
   border-bottom: 1px solid var(--line); color: var(--dim); font-size: 12px; }
@@ -50,11 +50,31 @@ body { font-family: var(--md-text-font, ui-sans-serif, system-ui, -apple-system,
   border: 1px solid var(--line); border-radius: 6px; padding: 2px 9px; }
 #bar button:hover, #find button:hover { background: var(--code-bg); }
 #bar button.icon { padding: 4px 8px; display: inline-flex; align-items: center; }
+#text-size { position: fixed; z-index: 20; display: flex; align-items: flex-start; gap: 6px; padding: 5px 9px 4px 8px; font-size: 11px; color: var(--dim);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgb(0 0 0 / .18); animation: size-in .14s ease-out; }
+@keyframes size-in { from { opacity: 0; translate: 0 -4px; } }
+#text-size output { min-width: 32px; text-align: right; line-height: 14px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--fg); }
+/* Places on the track are where the middle of the 12px thumb is. */
+#text-size .track { position: relative; width: 124px; padding-bottom: 14px; }
+#text-size input { appearance: none; display: block; width: 100%; height: 14px; margin: 0; background: none; cursor: pointer; outline: none; }
+#text-size input::-webkit-slider-runnable-track { height: 3px; border-radius: 2px;
+  background: linear-gradient(to right, var(--line) calc(6px + (100% - 12px) * var(--from)), var(--lav) 0 calc(6px + (100% - 12px) * var(--to)), var(--line) 0); }
+#text-size input::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4.5px; border: 2px solid var(--lav); border-radius: 50%; background: var(--bg);
+  transition: box-shadow .12s; }
+#text-size input:hover::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--lav) 18%, transparent); }
+#text-size input:is(:active, :focus-visible)::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--lav) 30%, transparent); }
+#text-size button { position: absolute; bottom: 0; left: calc(6px + (100% - 12px) * var(--at)); translate: -50%; font: inherit; font-size: 9.5px; line-height: 12px;
+  color: var(--dim); background: none; border: 0; border-radius: 4px; padding: 0 4px; cursor: pointer; }
+#text-size button::before { content: ''; position: absolute; left: 50%; top: -3px; width: 1px; height: 3px; background: var(--dim); opacity: .6; }
+#text-size button:hover { color: var(--fg); background: var(--code-bg); }
+#bar button[aria-expanded="true"] { background: var(--code-bg); }
+/* Not the file's text: Select all and Copy leave it out. */
+#bar, #find .count, #outline, .code-head { user-select: none; }
 #main { display: flex; flex: 1; min-height: 0; }
 #scroll { flex: 1; overflow: auto; position: relative; }
-#doc { max-width: var(--md-width, none); margin: 0 auto; padding: 22px 40px 80px; box-sizing: border-box; }
-#outline { contain: layout paint style; width: 230px; flex: none; overflow: auto; padding: 16px 12px 40px 6px; border-left: 1px solid var(--line);
-  font-size: 12.5px; line-height: 1.45; }
+#doc { margin: 0 auto; padding: 22px 40px 80px; box-sizing: border-box; font-size: var(--md-size, 15px); }
+#outline { contain: layout paint; width: 230px; flex: none; overflow: auto; padding: 16px 12px 40px 6px; border-left: 1px solid var(--line);
+  font-size: 12.5px; line-height: 1.45; scroll-padding-top: 44px; } /* what is scrolled to stays clear of the header */
 
 /* Keep scrollbars quiet until they are needed, without losing their grab target. */
 #scroll, #outline, .table-wrap, pre, .math-block, .diagram {
@@ -105,10 +125,11 @@ pre::-webkit-scrollbar-corner, .math-block::-webkit-scrollbar-corner, .diagram::
 #outline .outline-head { position: sticky; top: -16px; z-index: 1; margin-top: -16px; padding: 16px 8px 10px 14px; background: var(--bg); color: var(--lav);
   font: 650 11px/1.4 var(--md-code-font, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; }
 /* Each level's tag has the color its headings have on the page (H1 pink, H2 orange...). */
-#outline .lvl { flex: none; min-width: 1.6em; font: 650 10.5px/1 var(--md-code-font, ui-monospace, monospace); opacity: .8; }
-#outline a.current .lvl, #outline a:hover .lvl { opacity: 1; }
-#outline .d1 .lvl { color: var(--pink); } #outline .d2 .lvl { color: var(--orange); } #outline .d3 .lvl { color: var(--yellow); }
-#outline .d4 .lvl { color: var(--green); } #outline .d5 .lvl { color: var(--cyan); } #outline .d6 .lvl { color: var(--lav); }
+#outline .lvl { flex: none; min-width: 1.6em; font: 650 10.5px/1 var(--md-code-font, ui-monospace, monospace);
+  color: color-mix(in srgb, var(--level) 80%, transparent); } /* not opacity: changing that lays the outline out again */
+#outline a.current .lvl, #outline a:hover .lvl { color: var(--level); }
+#outline .d1 { --level: var(--pink); } #outline .d2 { --level: var(--orange); } #outline .d3 { --level: var(--yellow); }
+#outline .d4 { --level: var(--green); } #outline .d5 { --level: var(--cyan); } #outline .d6 { --level: var(--lav); }
 #outline .outline-none { margin: 0; padding: 3px 8px; color: var(--dim); font-style: italic; }
 #outline a:hover { color: var(--fg); background: var(--code-bg); }
 /* Each entry is indented by its level, with room on its left for the › that collapses the entries under it. */
@@ -116,7 +137,7 @@ pre::-webkit-scrollbar-corner, .math-block::-webkit-scrollbar-corner, .diagram::
 #outline .orow.d2 { --ind: 34px; } #outline .orow.d3 { --ind: 44px; }
 #outline .orow.d4, #outline .orow.d5, #outline .orow.d6 { --ind: 54px; }
 #outline .orow > a { padding-left: var(--ind); }
-#outline .orow.ohidden { display: none; }
+#outline .part { contain-intrinsic-height: auto 960px; overflow-clip-margin: 0px; } /* 40 entries; nothing sticks out */
 #outline .ofold { position: absolute; left: calc(var(--ind) - 19px); top: 50%; transform: translateY(-50%); width: 16px; height: 16px;
   padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dim); cursor: pointer; display: flex;
   align-items: center; justify-content: center; z-index: 1; }
@@ -140,7 +161,8 @@ h6 { color: var(--lav); font-size: .95em; font-style: italic; }
 /* ---- Folding: the chevron beside a heading hides the blocks under it (fold.ts) ---- */
 .fold { position: absolute; left: -22px; top: calc(.7em - 9px); width: 18px; height: 18px; padding: 0; border: 0;
   border-radius: 4px; background: none; color: var(--dim); cursor: pointer; display: flex; align-items: center;
-  justify-content: center; opacity: 0; transition: opacity .12s; }
+  justify-content: center; opacity: 0; transition: opacity .12s;
+  overflow-anchor: none; } /* it turns: as what the browser holds on to, it would let the page slip */
 .fold svg { transition: transform .12s; }
 .blk:hover .fold, .blk:focus .fold, .fold:focus-visible, .blk.folded .fold { opacity: .8; }
 .fold:hover { opacity: 1; color: var(--fg); background: var(--code-bg); }
@@ -158,7 +180,7 @@ a { color: var(--blue); text-decoration: underline; text-decoration-color: color
 a:hover { text-decoration-color: var(--blue); }
 hr { border: 0; border-top: 1px solid var(--line); margin: 1.8em 0; }
 mark { background: color-mix(in srgb, var(--yellow) 28%, transparent); color: inherit; padding: 0 3px; border-radius: 3px; }
-kbd { font-family: var(--md-code-font, ui-monospace, monospace); font-size: 12px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; color: var(--cyan); }
+kbd { font-family: var(--md-code-font, ui-monospace, monospace); font-size: calc(var(--md-size, 15px) * .8); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; color: var(--cyan); }
 ul, ol { padding-left: 1.6em; }
 li { margin: .25em 0; }
 li::marker { color: var(--lav); }
@@ -169,7 +191,7 @@ ul ul ul li::marker { color: var(--green); }
 li:has(> button.task), li:has(> p:first-child > button.task) { list-style: none; }
 button.task { appearance: none; position: relative; display: inline-block; box-sizing: border-box; width: 1.15em;
   height: 1.15em; margin: 0 .5em 0 -1.45em; padding: 0; vertical-align: -.22em; font: inherit;
-  background: none; border: 2px solid currentColor; border-radius: 4px; cursor: pointer; }
+  background: none; border: calc(var(--md-size, 15px) * 2 / 15) solid currentColor; border-radius: .27em; cursor: pointer; }
 button.task.done { background: currentColor; }
 button.task.done::after { content: ''; position: absolute; left: 50%; top: 44%; width: .28em; height: .56em;
   border: solid var(--bg); border-width: 0 .14em .14em 0; transform: translate(-50%, -50%) rotate(45deg); }
@@ -209,7 +231,7 @@ tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--fg) 3%, trans
 
 .codeblock { margin: 1em 0; border: 1px solid var(--line); border-radius: 8px; background: var(--code-bg); overflow: hidden; }
 .code-head { display: flex; align-items: center; justify-content: space-between; padding: 3px 10px;
-  font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--dim);
+  font-size: calc(var(--md-size, 15px) * 11 / 15); letter-spacing: .04em; text-transform: uppercase; color: var(--dim);
   border-bottom: 1px solid var(--line); }
 .copy { font: inherit; text-transform: none; color: var(--dim); background: transparent; border: 0; cursor: pointer; padding: 1px 6px; border-radius: 4px; }
 .copy:hover { color: var(--fg); background: var(--line); }
@@ -288,14 +310,16 @@ sup.fn-ref a::before { content: "["; } sup.fn-ref a::after { content: "]"; }
   border-radius: 6px; color: var(--dim); font-size: .9em; }
 .img-ph-icon { color: var(--lav); }
 .badge { display: inline-flex; vertical-align: middle; margin: 2px 3px 2px 0; border-radius: 4px; overflow: hidden;
-  font: 600 11px/1 var(--md-text-font, ui-sans-serif, system-ui, sans-serif); white-space: nowrap; }
+  font: 600 calc(var(--md-size, 15px) * 11 / 15)/1 var(--md-text-font, ui-sans-serif, system-ui, sans-serif); white-space: nowrap; }
 .badge-l, .badge-m { padding: 4px 7px; }
 .badge-l { background: color-mix(in srgb, var(--fg) 16%, var(--bg)); color: var(--fg); }
 .badge-m { background: var(--b, var(--lav)); color: var(--bg); }
 a:has(.badge) { text-decoration: none; }
 .katex { color: var(--cyan); font-size: 1.08em; }
+.katex :is(.eqn-num, .mml-eqn-num)::before { counter-increment: none; content: "(" attr(data-n) ")"; } /* page.ts numbers them */
 .math-block { display: block; margin: 1em 0; padding: .4em 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
 .math-block .katex-display { margin: 0; }
+.math-block .katex-tag { right: 2px !important; } /* an equation's number is drawn 2px past its box: that would bring a scrollbar */
 .katex-error { color: var(--pink); }
 .diagram { padding: 14px; overflow-x: auto; text-align: center; }
 .diagram svg { max-width: 100%; height: auto; }
@@ -311,11 +335,20 @@ a:has(.badge) { text-decoration: none; }
 ::highlight(find) { background-color: color-mix(in srgb, var(--yellow) 38%, transparent); color: inherit; }
 ::highlight(find-current) { background-color: color-mix(in srgb, var(--orange) 75%, transparent); color: var(--bg); }
 
-/* The blocks are in parts (blocks.ts), which draw nothing. Positioned, a part is a layer of its own: a letter
-   typed in one is painted without looking through the others again. */
-.part { position: relative; }
-/* A part still to be laid out (layOutLater.ts), and about how tall it will be. */
-.part.later { content-visibility: auto; contain-intrinsic-size: auto 2400px; }
+/* The blocks are in parts (blocks.ts), which draw nothing. The browser leaves out a part far out of sight, with all it
+   holds; without that it goes through the whole page at each letter typed and each turn of the wheel. The height is
+   the one the part had, or a guess (inView.ts). What sticks out of a part, such as a fold chevron, is still seen. */
+.part { contain: layout style paint; content-visibility: auto; contain-intrinsic-height: auto 2400px; overflow-clip-margin: 4000px; }
+/* Between two blocks the larger margin counts, which is that of the lower one before a heading. At the edge of a part both
+   would: the upper one is left out. A folded heading, with a heading below it, can be the last one seen in its part. */
+.blk.folded > :last-child,
+.part:not(:last-child) > .blk:last-child,
+.part:not(:last-child) > .blk:last-child > :last-child,
+.part:not(:last-child) > .blk:last-child :is(li, li > p):last-child { margin-bottom: 0; }
+/* The block being dragged is over the other parts, and seen however far its own is scrolled away. */
+.part:has(> .moving) { content-visibility: visible; position: relative; z-index: 5; }
+/* Something in it is wider than the page, which then scrolls sideways. The margins stay inside, as in the others. */
+.part.wide { contain: none; content-visibility: visible; display: flow-root; }
 
 /* ---- Click a block to edit it (CodeMirror inside the block) ---- */
 .blk { border-radius: 6px; }
@@ -354,7 +387,7 @@ a:has(.badge) { text-decoration: none; }
   box-shadow: 0 0 0 8px var(--code-bg), 0 0 0 9px var(--line), 0 10px 28px rgb(0 0 0 / .35); }
 #grip.held { cursor: grabbing; }
 @media (max-width: 760px) { #grip, #add-block { width: 14px; } .blk.editing { padding: 4px; margin: 8px -4px; } .blk.editing-part { padding: 0; margin: 0; } }
-@media (prefers-reduced-motion: reduce) { .blk.editing, .code-line-editor, .list-item-editor, #grip, #add-block, #format-bar { animation: none; } .drop-line { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .blk.editing, .code-line-editor, .list-item-editor, #grip, #add-block, #format-bar, #text-size { animation: none; } .drop-line { transition: none; } }
 .blk.editing-part { outline: none; background: none; padding: 0; margin: 0; }
 .code-line-editor { display: inline-block; width: 100%; vertical-align: top; white-space: normal;
   line-height: 1.6; font-style: normal; font-weight: 400; }
@@ -366,6 +399,9 @@ a:has(.badge) { text-decoration: none; }
 #doc.editable { min-height: 70vh; }
 .cm-editor { outline: none !important; background: transparent; color: var(--fg); }
 .cm-scroller { font-family: inherit; line-height: inherit; overflow: visible !important; }
+/* Without the style containment CodeMirror gives it: with it the browser counts the lists and numbers of the whole page
+   again each time an editor opens or closes. */
+.cm-layer { contain: size !important; }
 .cm-content { padding: 0 !important; font-family: var(--md-text-font, ui-sans-serif, system-ui, sans-serif); caret-color: var(--fg); }
 .code-line-editor .cm-content { font-family: var(--md-code-font, ui-monospace, monospace); font-size: calc(var(--md-size, 15px) * .87); }
 .cm-line { padding: 0 2px !important; }

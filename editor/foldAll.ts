@@ -1,5 +1,4 @@
 // The Fold all button: it folds every section or, once something is folded, opens them all.
-import { firstShownBlockBelow, previousBlock } from './blocks'
 import { icon } from './icon'
 
 const FOLD_ICONS = {
@@ -7,25 +6,12 @@ const FOLD_ICONS = {
   unfold: icon('<path d="M4.5 6 8 2.5 11.5 6M4.5 10 8 13.5l3.5-3.5"/>')
 }
 
-export function mountFoldAll(o: { button: HTMLButtonElement; scroll: HTMLElement; docEl: HTMLElement; setAll: (fold: boolean) => void }): {
+export function mountFoldAll({ button, setAll }: { button: HTMLButtonElement; setAll: (fold: boolean) => void }): {
   /** The page's folds changed: the button shows what it can do next. */
   update(state: { folded: boolean; foldable: boolean }): void
 } {
-  const { button, scroll, docEl } = o
   let next: 'fold' | 'unfold' | '' = ''
-  button.addEventListener('click', () => {
-    // Keep the place you are reading: the block at the top, or after Fold all the heading it is under.
-    const top = scroll.getBoundingClientRect().top
-    const anchor = firstShownBlockBelow(docEl, top)
-    const offset = anchor ? anchor.getBoundingClientRect().top - top : 0
-    o.setAll(next === 'fold')
-    let target: Element | null = anchor ?? null
-    while (target?.classList.contains('fold-hidden')) target = previousBlock(target)
-    if (target) {
-      const moved = target === anchor ? offset : 0
-      scroll.scrollTop += target.getBoundingClientRect().top - top - moved
-    }
-  })
+  button.addEventListener('click', () => setAll(next === 'fold'))
   return {
     update({ folded, foldable }) {
       button.hidden = !foldable && !folded

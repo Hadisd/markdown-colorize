@@ -1,5 +1,6 @@
 // Fonts are plugin settings (Settings → Plugins → Markdown Colorize); with no code font set there,
 // code uses the font of Orca's own editor. The toolbar buttons write the same settings.
+
 type Mode = 'auto' | 'dark' | 'light'
 export type Prefs = {
   outline: boolean
@@ -9,15 +10,20 @@ export type Prefs = {
   textFont: string
   codeFont: string
   fontSize: number
+  /** Percent of `fontSize`, from the toolbar's slider. */
+  textScale: number
   remoteImages: boolean
 }
 
-const DEFAULT_PREFS: Prefs = { outline: false, vivid: true, wide: true, mode: 'auto', textFont: '', codeFont: '', fontSize: 15, remoteImages: true }
+export const MIN_SCALE = 50
+export const MAX_SCALE = 200
+const DEFAULT_PREFS: Prefs = { outline: false, vivid: true, wide: true, mode: 'auto', textFont: '', codeFont: '', fontSize: 15, textScale: 100, remoteImages: true }
 
 export const readPrefs = async (): Promise<Prefs> => {
   try {
     const s = await orca.settings.get()
     const size = Number(s.fontSize)
+    const scale = Number(s.textScale)
     return {
       outline: s.showOutline === true,
       vivid: s.colorStyle !== 'dim',
@@ -26,6 +32,7 @@ export const readPrefs = async (): Promise<Prefs> => {
       textFont: typeof s.textFont === 'string' ? s.textFont : '',
       codeFont: typeof s.codeFont === 'string' ? s.codeFont : '',
       fontSize: Number.isFinite(size) && size >= 11 && size <= 28 ? size : DEFAULT_PREFS.fontSize,
+      textScale: scale >= MIN_SCALE && scale <= MAX_SCALE ? scale : DEFAULT_PREFS.textScale,
       remoteImages: s.remoteImages !== false
     }
   } catch {

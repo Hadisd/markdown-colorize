@@ -17,6 +17,7 @@ import { FRONT_MATTER } from './frontMatter'
 import { mountHistoryButtons } from './historyButtons'
 import { PageHistory, patchBetween } from './history'
 import { createImageLoader, showImages } from './images'
+import { jump, mountInView, resize } from './inView'
 import { mountLinks } from './links'
 import { askLocation, readLocation } from './locate'
 import { mountBlockMoving, moveRange, standsAlone } from './moveBlock'
@@ -76,6 +77,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   let identify: (id: Promise<string>) => void = () => {}
   const identity = new Promise<string>((resolve) => (identify = resolve))
   const keptAs = (kind: string) => identity.then((id) => ({ store: orca.storage, key: `${kind}:v1:${id}` }))
+  mountInView({ scroll, docEl })
   const tree = mountOutlineTree(outline, { storage: keptAs('outline') })
   const folds = mountFolding({
     docEl,
@@ -85,7 +87,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
       heading.changed()
     }
   })
-  const foldAll = mountFoldAll({ button: shell.foldAllBtn, scroll, docEl, setAll: folds.setAll })
+  const foldAll = mountFoldAll({ button: shell.foldAllBtn, setAll: (fold) => resize(docEl, () => folds.setAll(fold)) })
   const find = mountFind({ bar, before: themeBtn, scroll, docEl, reveal: folds.reveal })
   const askWorker = createSender((name, input) =>
     orca.plugin ? orca.plugin.request(name, input as never) : Promise.reject(new Error('the plugin worker is not available')))
@@ -209,6 +211,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   const escapeText = (t: string): string => t.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'))
 
   const blockAt = (at: number, includeEnd = false): HTMLElement | undefined => findBlockAt(docEl, at, includeEnd)
+  const scrollTo = (blk: HTMLElement | undefined): void => { if (blk) jump(blk, () => blk.scrollIntoView({ block: 'nearest' })) }
 
   const idleWaiters: (() => void)[] = []
   const notifyIdle = (): void => {
@@ -700,7 +703,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
       folds.reveal(blk)
       const cell = blk?.querySelector<HTMLElement>('th')
       if (cell && tables.start(cell)) changedInPlace(blk)
-      blk?.scrollIntoView({ block: 'nearest' })
+      scrollTo(blk)
     },
     cancelled: (at) => blockAt(Math.max(0, at - 1), true)?.focus()
   })
@@ -767,7 +770,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     const blk = blockAt(at + prefix.length)
     folds.reveal(blk)
     blk?.focus({ preventScroll: true })
-    blk?.scrollIntoView({ block: 'nearest' })
+    scrollTo(blk)
   }
   /** Code, a formula or front matter: an image's Markdown would be text there. */
   const isLiteral = (e: Editing): boolean =>
@@ -841,7 +844,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     draw()
     const touched = blockAt(result.at, true)
     folds.reveal(touched)
-    touched?.scrollIntoView({ block: 'nearest' })
+    scrollTo(touched)
   }
   document.addEventListener('keydown', (event) => {
     if (!canEdit || !(event.ctrlKey || event.metaKey) || event.altKey) {

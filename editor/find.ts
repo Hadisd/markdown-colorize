@@ -5,6 +5,7 @@
 import { blocksOf, countBefore } from './blocks'
 import { el } from './dom'
 import { icon } from './icon'
+import { jump } from './inView'
 
 type HighlightRegistry = { set(name: string, value: unknown): void; delete(name: string): void }
 const registry = (): HighlightRegistry | null => {
@@ -124,14 +125,18 @@ export function mountFind(parts: {
    *  of code: then to the match itself, down the page and along the line. */
   const goTo = ({ startContainer, startOffset, endContainer, endOffset }: StaticRange): void => {
     const around = startContainer.parentElement
-    around?.scrollIntoView({ block: 'center', inline: 'nearest' })
+    if (!around) return
     const match = document.createRange()
     match.setStart(startContainer, startOffset)
     match.setEnd(endContainer, endOffset)
+    jump(around, () => {
+      around.scrollIntoView({ block: 'center', inline: 'nearest' })
+      const at = match.getBoundingClientRect()
+      const page = scroll.getBoundingClientRect()
+      if (at.top < page.top || at.bottom > page.bottom) scroll.scrollTop += (at.top + at.bottom - page.top - page.bottom) / 2
+    })
+    const wide = around.closest('pre, .table-wrap, .math-block, .diagram')
     const at = match.getBoundingClientRect()
-    const page = scroll.getBoundingClientRect()
-    if (at.top < page.top || at.bottom > page.bottom) scroll.scrollTop += (at.top + at.bottom - page.top - page.bottom) / 2
-    const wide = around?.closest('pre, .table-wrap, .math-block, .diagram')
     const box = wide?.getBoundingClientRect()
     if (wide && box && (at.left < box.left || at.right > box.right)) wide.scrollLeft += (at.left + at.right - box.left - box.right) / 2
   }

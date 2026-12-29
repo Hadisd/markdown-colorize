@@ -29,7 +29,7 @@ test('finds the open file and reads the image next to it', async () => {
   const worker = await mountWorker(main, { host })
   const { fingerprintText } = await import('../../editor/fingerprint')
   const text = '# Hi\n\n![a](img/a.png)\n'
-  const where = (await worker.request('colorize.locate', { ...fingerprintText(text), bytes: text.length })) as { files: string[]; root: string }
+  const where = (await worker.request('colorize.locate', fingerprintText(text))) as { files: string[]; root: string }
   assert.deepEqual(where, { root, files: [join(root, 'readme.md')] })
   const image = (await worker.request('colorize.image', { src: 'img/a.png', ...where, offset: 0, etag: null })) as { status: string; data: string }
   assert.equal(image.status, 'data')

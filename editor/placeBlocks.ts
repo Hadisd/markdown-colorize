@@ -67,9 +67,8 @@ export function createBlockPlacer(docEl: HTMLElement) {
     },
 
     /** Shows `blocks`, keeping each element already showing the same HTML and making only the rest.
-     *  `held` is an element being typed in, shown as block `at`: it is never moved, so it keeps the focus.
-     *  True when nothing was kept: the page is new. */
-    place(blocks: Drawn[], held?: { at: number; el: HTMLElement }): boolean {
+     *  `held` is an element being typed in, shown as block `at`: it is never moved, so it keeps the focus. */
+    place(blocks: Drawn[], held?: { at: number; el: HTMLElement }): void {
       const shown = blocksOf(docEl)
       // Cursor-based queues avoid O(k^2) Array.shift() when many blocks share identical HTML (e.g. <hr>).
       const pool = new Map<string, { items: Element[]; next: number }>()
@@ -99,7 +98,7 @@ export function createBlockPlacer(docEl: HTMLElement) {
       })
       if (!kept.some((k) => k)) {
         replaceBlocks(docEl, nodes)
-        return true
+        return
       }
       // Taking a block out and putting it back costs a layout, so only those that must move do.
       const wasAt = new Map<Element, number>(shown.map((child, i) => [child, i]))
@@ -118,7 +117,6 @@ export function createBlockPlacer(docEl: HTMLElement) {
         after = nodes[i]
       }
       tidyParts(docEl, held?.el)
-      return false
     }
   }
 }

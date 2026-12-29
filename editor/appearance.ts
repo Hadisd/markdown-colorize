@@ -1,14 +1,20 @@
 // How the page looks: theme, width, color strength and fonts, from the toolbar and from Settings.
 import { renderDiagrams } from './diagrams'
 import { icon } from './icon'
-import { recolor } from './layOutLater'
+import { resize } from './inView'
 import { fontOf, fontStack, readPrefs, type Prefs } from './prefs'
 import type { Shell } from './shell'
+import { mountTextSize } from './textSize'
 
 const THEME_ICONS = {
   dark: '<circle cx="8" cy="8" r="3"/><path d="M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.06 1.06M11.54 11.54l1.06 1.06M3.4 12.6l1.06-1.06M11.54 4.46l1.06-1.06"/>',
   light: '<path d="M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1z"/>'
 }
+
+/** The width of the text when it is narrow. */
+const NARROW = '820px'
+/** The size is saved once the slider has stopped for this long. */
+const SAVE_SIZE_MS = 300
 
 export function mountAppearance(o: {
   prefs: Prefs
@@ -20,18 +26,15 @@ export function mountAppearance(o: {
   /** Web images were turned on or off in Settings. */
   remoteImagesChanged: () => void
 }): void {
-  const { prefs, shell: { scroll, docEl, outline, outlineBtn, widthBtn, paletteBtn, themeBtn } } = o
+  const { prefs, shell: { docEl, outline, outlineBtn, widthBtn, paletteBtn, themeBtn, sizeBtn } } = o
   let themeIcon = '' // the theme shown now
   let lastLook = ''
   let { orcaFont } = o
-  const setVar = (root: HTMLElement, name: string, value: string): void => {
-    if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value)
-  }
   const classObserver = new MutationObserver(() => applyPrefs())
   const applyPrefs = (): void => {
     const root = document.documentElement
     root.classList.toggle('vivid', prefs.vivid)
-    setVar(root, '--md-width', prefs.wide ? 'none' : '820px')
+    docEl.style.maxWidth = prefs.wide ? '' : NARROW // not a variable: with one, every block is styled again
     widthBtn.setAttribute('aria-pressed', String(!prefs.wide))
     // Orca stamps `light` or `dark` on <html>; "Auto" copies it, "Dark" and "Light" ignore it.
     const shown = prefs.mode === 'auto' ? (root.classList.contains('light') ? 'light' : 'dark') : prefs.mode
@@ -47,20 +50,17 @@ export function mountAppearance(o: {
       themeBtn.title = `Switch to the ${next} theme`
       themeBtn.setAttribute('aria-label', `Switch to the ${next} theme`)
     }
-    setVar(root, '--md-size', `${prefs.fontSize}px`)
-    setVar(
-      root,
-      '--md-text-font',
-      fontStack(prefs.textFont, 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif')
-    )
-    setVar(
-      root,
-      '--md-code-font',
-      fontStack(prefs.codeFont, orcaFont || 'ui-monospace, "SF Mono", Menlo, Consolas, monospace')
-    )
+    textSize.update()
+    for (const [el, name, value] of [
+      [docEl, '--md-size', `${(prefs.fontSize * prefs.textScale) / 100}px`], // not on the root: the outline would be styled again
+      [root, '--md-text-font', fontStack(prefs.textFont, 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif')],
+      [root, '--md-code-font', fontStack(prefs.codeFont, orcaFont || 'ui-monospace, "SF Mono", Menlo, Consolas, monospace')]
+    ] as const) {
+      if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value)
+    }
     if (docEl.getElementsByClassName('diagram').length > 0 || lastLook === '') {
       const computed = getComputedStyle(root)
-      const look = [prefs.mode, prefs.vivid, shown, prefs.textFont, prefs.fontSize, computed.backgroundColor, computed.color].join('|')
+      const look = [prefs.mode, prefs.vivid, shown, prefs.textFont, computed.backgroundColor, computed.color].join('|')
       if (look !== lastLook) {
         lastLook = look
         void renderDiagrams(docEl, true) // diagrams take their colors from the page, so they redraw with it
@@ -71,7 +71,7 @@ export function mountAppearance(o: {
     outlineBtn.setAttribute('aria-pressed', String(prefs.outline))
     paletteBtn.setAttribute('aria-pressed', String(!prefs.vivid))
   }
-  const remember = (key: string, value: string | boolean): void => {
+  const remember = (key: string, value: string | boolean | number): void => {
     orca.settings.set(key, value).catch(() => {
       // The choice still applies for this tab; it just is not saved.
     })
@@ -79,22 +79,33 @@ export function mountAppearance(o: {
   outlineBtn.addEventListener('click', () => {
     prefs.outline = !prefs.outline
     remember('showOutline', prefs.outline)
-    applyPrefs()
+    resize(docEl, applyPrefs)
   })
   themeBtn.addEventListener('click', () => {
     prefs.mode = themeIcon === 'dark' ? 'light' : 'dark'
     remember('themeMode', prefs.mode)
-    recolor(scroll, docEl, applyPrefs)
+    applyPrefs()
   })
+  let savingSize: ReturnType<typeof setTimeout> | undefined
+  const setScale = (scale: number): void => {
+    prefs.textScale = scale
+    resize(docEl, applyPrefs)
+    clearTimeout(savingSize)
+    savingSize = setTimeout(() => {
+      savingSize = undefined
+      remember('textScale', prefs.textScale)
+    }, SAVE_SIZE_MS)
+  }
+  const textSize = mountTextSize({ button: sizeBtn, scale: () => prefs.textScale, picked: setScale })
   widthBtn.addEventListener('click', () => {
     prefs.wide = !prefs.wide
     remember('contentWidth', prefs.wide ? 'full' : 'narrow')
-    applyPrefs()
+    resize(docEl, applyPrefs)
   })
   paletteBtn.addEventListener('click', () => {
     prefs.vivid = !prefs.vivid
     remember('colorStyle', prefs.vivid ? 'vivid' : 'dim')
-    recolor(scroll, docEl, applyPrefs)
+    applyPrefs()
   })
   applyPrefs()
   // Orca switching its theme (or rewriting <html>'s classes) must not undo "Auto", "Dark" or "Light".
@@ -103,7 +114,7 @@ export function mountAppearance(o: {
   try {
     orca.on('editor.typography.changed', (type) => {
       orcaFont = fontOf(type)
-      applyPrefs()
+      resize(docEl, applyPrefs)
     })
   } catch {
     // An older Orca does not tell.
@@ -112,8 +123,9 @@ export function mountAppearance(o: {
   orca.settings.onDidChange(() => {
     void readPrefs().then((next) => {
       const remoteChanged = next.remoteImages !== prefs.remoteImages
+      if (savingSize !== undefined) next.textScale = prefs.textScale // picked, but not saved yet
       Object.assign(prefs, next)
-      applyPrefs()
+      resize(docEl, applyPrefs)
       if (remoteChanged) {
         o.remoteImagesChanged()
       }

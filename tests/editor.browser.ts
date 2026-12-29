@@ -1,4 +1,5 @@
 // Regression tests that need a real DOM. Run `npm run test:browser`, then open the printed URL.
+import { mountAppearance } from '../editor/appearance'
 import { blockAt, blocksOf, spanOf } from '../editor/blocks'
 import { mountFind } from '../editor/find'
 import { mountFolding } from '../editor/fold'
@@ -7,8 +8,12 @@ import { openMenu } from '../editor/menu'
 import { mountBlockMoving, moveRange, standsAlone } from '../editor/moveBlock'
 import { mountOutlineTree } from '../editor/outlineTree'
 import { mountPage } from '../editor/page'
+import type { Prefs } from '../editor/prefs'
+import { mountShell } from '../editor/shell'
+import { CSS } from '../editor/styles'
 import { mountTableEditing } from '../editor/tableEdit'
 import { renderBlocks } from '../src/render'
+import { createBlockPlacer } from '../editor/placeBlocks'
 import { equal, page, pause, runAll } from './browserPage'
 
 /** Raw HTML that is not balanced stays inside its own block, and a redraw shows nothing twice. */
@@ -177,6 +182,24 @@ function findAfterDraw() {
   close()
 }
 
+/** Equations are numbered through the whole page, and again when one comes or goes. */
+function equations() {
+  const { scroll, docEl, close } = page()
+  const view = mountPage({
+    mdx: false, scroll, docEl, info: document.createElement('span'), showOutline() {}, refreshFolds() {}, refreshFind() {},
+    images: createImageLoader({ request: async () => null, text: () => '' })
+  })
+  const text = (names: number[]) => names.map((i) => `Text ${i}\n\n$$\n\\begin{equation}\na_{${i}}\n\\end{equation}\n$$\n`).join('\n')
+  const names = Array.from({ length: 50 }, (_, i) => i)
+  for (const shown of [names, names.slice(3), [7, 9, ...names]]) {
+    view.draw(text(shown))
+    for (const mark of ['.eqn-num', '.mml-eqn-num']) {
+      equal(Array.from(docEl.querySelectorAll(mark), (el) => el.getAttribute('data-n')), shown.map((_, i) => `${i + 1}`), `${shown.length} equations, ${mark}`)
+    }
+  }
+  close()
+}
+
 /** The menu takes the focus only once its owner holds it; keys skip what is off. */
 function menuKeys() {
   const did: string[] = []
@@ -237,7 +260,69 @@ function tableCells() {
   close()
 }
 
+/** The slider goes from 0.5× to 2×, saves the size once, and keeps the line being read in place. */
+async function textSize() {
+  const style = document.head.appendChild(document.createElement('style'))
+  style.textContent = CSS
+  const saved: unknown[] = []
+  Object.assign(window, { orca: { on: () => {}, settings: { set: async (...args: unknown[]) => { saved.push(args) }, onDidChange: () => {} } } })
+  const shell = mountShell()
+  const { scroll, docEl, sizeBtn } = shell
+  const prefs: Prefs = { outline: false, vivid: true, wide: true, mode: 'dark', textFont: '', codeFont: '', fontSize: 16, textScale: 100, remoteImages: true }
+  createBlockPlacer(docEl).place(renderBlocks(Array.from({ length: 60 }, (_, i) => `Paragraph ${i} ${'with some words '.repeat(20)}`).join('\n\n')).blocks)
+  mountAppearance({ prefs, orcaFont: '', shell, outlineShown: () => {}, remoteImagesChanged: () => {} })
+  const reading = blocksOf(docEl)[30]
+  const top = () => reading.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+  scroll.scrollTop += top() + 10
+  await pause(50)
+  sizeBtn.click()
+  const slider = document.querySelector<HTMLInputElement>('#text-size input')!
+  const drag = async (to: number) => {
+    slider.value = String(to)
+    slider.dispatchEvent(new Event('input'))
+    await pause(40)
+    return [prefs.textScale, getComputedStyle(docEl).fontSize, document.querySelector('#text-size output')!.textContent]
+  }
+  equal([slider.value, document.activeElement === slider], ['0', true], 'opened at 1×')
+  equal(await drag(10), [200, '32px', '2×'], 'the right end')
+  equal(await drag(5), [150, '24px', '1.5×'], 'halfway to it')
+  slider.value = '-4'
+  slider.dispatchEvent(new Event('input'))
+  shell.widthBtn.click() // draws the toolbar again, before the next frame
+  await pause(40)
+  equal([prefs.textScale, slider.value], [80, '-4'], 'moved just before the toolbar was drawn again')
+  equal(await drag(-10), [50, '8px', '0.5×'], 'the left end')
+  await pause(400)
+  equal(saved, [['contentWidth', 'narrow'], ['textScale', 50]], 'the size is saved once')
+  equal(top() <= 0 && top() > -30, true, `the block being read is still at the top (${top()})`)
+  document.querySelector<HTMLElement>('#text-size button:nth-of-type(2)')!.click()
+  equal([prefs.textScale, slider.value], [100, '0'], 'back to 1×')
+  slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  equal([document.querySelector('#text-size'), document.activeElement === sizeBtn], [null, true], 'closed with Esc')
+  await pause(400)
+  shell.bar.parentElement!.remove()
+  document.documentElement.removeAttribute('style')
+  document.documentElement.className = ''
+  style.remove()
+}
+
+/** Select all takes the text of the file, not the toolbar, the outline or the heads of code blocks. */
+function selectAll() {
+  const style = document.head.appendChild(document.createElement('style'))
+  style.textContent = CSS
+  const { bar, info, docEl, outline } = mountShell()
+  info.textContent = '3 words'
+  outline.hidden = false
+  outline.textContent = 'Sections'
+  createBlockPlacer(docEl).place(renderBlocks('One\n\n```js\ncode\n```\n\nTwo\n').blocks)
+  getSelection()!.selectAllChildren(document.body)
+  equal(getSelection()!.toString().match(/\S+/g), ['One', 'code', 'Two'], 'what is selected')
+  getSelection()!.removeAllRanges()
+  bar.parentElement!.remove()
+  style.remove()
+}
+
 void runAll({
   'unbalanced HTML': unbalancedHtml, 'early folds': earlyFolds, 'fold all': foldAllReads, steps, 'the grip after a move': gripAfterMove, 'held block': heldBlock,
-  'find after a draw': findAfterDraw, 'menu keys': menuKeys, 'table cells': tableCells
+  'find after a draw': findAfterDraw, equations, 'menu keys': menuKeys, 'table cells': tableCells, 'text size': textSize, 'select all': selectAll
 })

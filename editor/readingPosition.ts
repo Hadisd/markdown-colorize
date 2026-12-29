@@ -1,6 +1,6 @@
 import { blockAt, firstShownBlockBelow, spanOf } from './blocks'
 import { fingerprintText } from './fingerprint'
-import { layOutAround } from './layOutLater'
+import { jump } from './inView'
 import type { Location } from './locate'
 
 export type ReadingPosition = { top: number; from: number; offset: number }
@@ -40,7 +40,6 @@ export function trackReadingPosition(options: {
   let interacted = false
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const overflowAnchor = scroll.style.overflowAnchor
   let writing = Promise.resolve()
   const capture = (): ReadingPosition => {
     const top = scroll.getBoundingClientRect().top
@@ -59,11 +58,9 @@ export function trackReadingPosition(options: {
     if (!restoring || !anchor || disposed || scroll.clientHeight === 0) return
     const found = blockAt(content, anchor.from, true)
     const block = found && !found.classList.contains('fold-hidden') && spanOf(found).from === anchor.from ? found : undefined
-    if (block) layOutAround(block)
-    const target = block
-      ? scroll.scrollTop + block.getBoundingClientRect().top - scroll.getBoundingClientRect().top - anchor.offset
-      : anchor.top
-    scroll.scrollTop = Math.max(0, target)
+    const { top, offset } = anchor
+    if (block) jump(block, () => { scroll.scrollTop += block.getBoundingClientRect().top - scroll.getBoundingClientRect().top - offset })
+    else scroll.scrollTop = top
   }
   // ResizeObserver already batches layout changes; an extra animation frame can be
   // throttled while a tab is in the background and leave the old offset visible.
@@ -83,7 +80,6 @@ export function trackReadingPosition(options: {
   const onIntent = (): void => {
     interacted = true
     restoring = false
-    scroll.style.overflowAnchor = overflowAnchor
   }
   /** Saves where the page is now. Also run when the tab goes away, which can come before its last scroll event. */
   const flush = (): void => {
@@ -110,7 +106,6 @@ export function trackReadingPosition(options: {
       if (!interacted && saved) {
         anchor = saved
         restoring = true
-        scroll.style.overflowAnchor = 'none' // our source anchor owns layout compensation
         restore()
       } else if (anchor) save()
     } catch { /* Reading must still work when storage is unavailable. */ }
@@ -119,7 +114,6 @@ export function trackReadingPosition(options: {
   return { dispose() {
     flush()
     disposed = true
-    scroll.style.overflowAnchor = overflowAnchor
     observer.disconnect()
     clearTimeout(timer)
     scroll.removeEventListener('scroll', onScroll)

@@ -1,6 +1,6 @@
 // Which file the open document is. Orca gives the frame the text but not the path, so the plugin's
 // worker looks for the file with that text (src/worker/locate.ts).
-import { textFingerprint } from './fingerprint'
+import { fingerprintText } from './fingerprint'
 
 /** The files the document may be, and its workspace. */
 export type Location = { files: string[]; root: string | null }
@@ -15,4 +15,4 @@ export function readLocation(result: unknown): Location {
 }
 
 export const askLocation = async (request: (name: string, input: Record<string, unknown>) => Promise<unknown>, text: string): Promise<Location> =>
-  readLocation(await request('colorize.locate', textFingerprint(text)))
+  readLocation(await request('colorize.locate', fingerprintText(text)))

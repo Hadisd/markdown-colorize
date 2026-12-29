@@ -345,23 +345,12 @@ const pictureFor = (placeholder: HTMLElement, url: string, fills: boolean): { el
  *  redraw of the page), pictures already shown are asked for again too, so one rewritten on disk
  *  appears even though a redraw keeps the blocks that did not change. */
 export function showImages(root: HTMLElement, loader: ImageLoader, recheck = false): void {
-  // Fast check using live class collections: avoids scanning thousands of blocks on text-only documents.
-  const hasAny =
-    root.getElementsByClassName('img-ph').length > 0 ||
-    root.getElementsByClassName('badge').length > 0 ||
-    root.getElementsByClassName('md-img').length > 0
-  if (!hasAny) {
-    loader.retain([])
-    return
-  }
-  const nodes = root.querySelectorAll<HTMLElement>('[data-img]')
-  if (nodes.length === 0) {
-    loader.retain([])
-    return
-  }
-  loader.retain(Array.from(nodes, (node) => node.dataset.img ?? ''))
-  // A block restored after editing can hold an older URL for an image that was reloaded meanwhile.
-  for (const img of root.querySelectorAll<HTMLImageElement>('img.md-img[data-img]')) {
+  // One look through the page: it can be long, and this runs after every edit.
+  const nodes = Array.from(root.querySelectorAll<HTMLElement>('[data-img]'))
+  loader.retain(nodes.map((node) => node.dataset.img ?? ''))
+  for (const img of nodes) {
+    if (!(img instanceof HTMLImageElement)) continue
+    // A block restored after editing can hold an older URL for an image that was reloaded meanwhile.
     const src = img.dataset.img ?? ''
     const url = loader.cached(src)
     if (url && img.getAttribute('src') !== url) img.src = url
@@ -382,7 +371,8 @@ export function showImages(root: HTMLElement, loader: ImageLoader, recheck = fal
       })
     }
   }
-  for (const placeholder of root.querySelectorAll<HTMLElement>('.img-ph[data-img], .badge[data-img]')) {
+  for (const placeholder of nodes) {
+    if (placeholder instanceof HTMLImageElement) continue
     const src = placeholder.dataset.img ?? ''
     // A redraw asks again for a placeholder it kept (its image was missing before, or went away).
     if (!src || (placeholder.dataset.imgWait && !recheck)) {

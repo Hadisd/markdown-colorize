@@ -3,6 +3,7 @@
 // so a fold only marks blocks hidden; nothing is moved or drawn again.
 import { blocksOf, previousBlock } from './blocks'
 import { icon } from './icon'
+import { refolded } from './inView'
 import { keepIds, type KeptAt } from './keptIds'
 
 /**
@@ -107,13 +108,17 @@ export function mountFolding(options: {
     let anyHidden = false
     let anyFolded = false
     let foldable = false
+    const parts = new Set<HTMLElement>()
     for (let i = 0; i < n; i++) {
       const blk = list[i]
       const head = heads[i]
       const isEmpty = head.depth > 0 && empty[i]
       const isFolded = isFoldedIn[i] && !empty[i]
       // Most blocks stay as they are, and a long file has thousands: only what changed is written.
-      if (hidden[i] !== head.hidden) blk.classList.toggle('fold-hidden', (head.hidden = hidden[i]))
+      if (hidden[i] !== head.hidden) {
+        blk.classList.toggle('fold-hidden', (head.hidden = hidden[i]))
+        parts.add(blk.parentElement!)
+      }
       if (isEmpty !== head.empty) blk.classList.toggle('fold-empty', (head.empty = isEmpty))
       if (isFolded !== head.folded) {
         blk.classList.toggle('folded', (head.folded = isFolded))
@@ -131,6 +136,7 @@ export function mountFolding(options: {
       while (up?.classList.contains('fold-hidden')) up = previousBlock(up)
       ;(up ?? docEl.querySelector('.blk:not(.fold-hidden)'))?.setAttribute('tabindex', '0')
     }
+    if (parts.size > 0) refolded(docEl, parts)
     options.onChange?.({ folded: anyFolded, foldable })
   }
 

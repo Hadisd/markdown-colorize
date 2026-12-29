@@ -1,5 +1,6 @@
 // The keyboard on the page: Tab reaches it, arrows move between blocks, Enter edits the one in focus.
 import { shownBeside, shownBlocks } from './blocks'
+import { jump } from './inView'
 
 export function mountBlockKeys(o: {
   docEl: HTMLElement
@@ -35,7 +36,7 @@ export function mountBlockKeys(o: {
       if (to) {
         event.preventDefault()
         to.focus()
-        to.scrollIntoView({ block: 'nearest' })
+        jump(to, () => to.scrollIntoView({ block: 'nearest' }))
       }
     }
     if (event.key === 'Enter' && event.shiftKey && o.canMove(blk)) {

@@ -5,7 +5,6 @@ import { blocksOf, setSpan } from './blocks'
 import { renderDiagrams } from './diagrams'
 import { el } from './dom'
 import { showImages } from './images'
-import { layOutLater } from './layOutLater'
 import { createBlockPlacer } from './placeBlocks'
 
 const EMPTY = '<div class="part"><div class="blk blk-empty" tabindex="0"><p class="empty">This file is empty. Click to start writing.</p></div></div>'
@@ -84,12 +83,28 @@ export function mountPage(o: {
         mathStyleLoading = null
       })
   }
+  /** KaTeX numbers equations with CSS counters, which would start again in each part of the page (styles.ts). */
+  const numberEquations = (): void => {
+    if (!mathStyleLoading) return // no formulas
+    const count: Record<string, number> = {} // one for what is seen, one for screen readers
+    for (const mark of docEl.querySelectorAll('.eqn-num, .mml-eqn-num')) {
+      const n = `${(count[mark.className] = (count[mark.className] ?? 0) + 1)}`
+      if (mark.getAttribute('data-n') !== n) mark.setAttribute('data-n', n)
+    }
+  }
   const render = (text: string, options: RenderOptions = {}): BlockRender => {
     const drawn = renderBlocks(text, { mdx, ...options })
     if (!mathStyleLoading && !options.metaOnly && drawn.blocks.some((b) => b.html.includes('class="katex'))) {
       ensureMathStyle()
     }
     return drawn
+  }
+  /** Fills in what was drawn with its place kept: pictures, diagrams, the numbers of equations. */
+  const fillIn = (recheck = false): void => {
+    void renderDiagrams(docEl)
+    showImages(docEl, images, recheck)
+    numberEquations()
+    o.refreshFind()
   }
 
   return {
@@ -124,7 +139,7 @@ export function mountPage(o: {
           // Extremely nested input can overflow the parser; show a note instead of a blank page.
         }
         if (page === NOTHING) docEl.replaceChildren(el('p', { class: 'empty' }, 'This file is too complex to draw here. Open the Source view.'))
-        else if (placer.place(page.blocks, held) && keep === 0) layOutLater(docEl) // raw HTML in it is already cleaned
+        else placer.place(page.blocks, held) // raw HTML in it is already cleaned
       }
       o.refreshFolds() // before the scroll position is put back: folded sections take no room
       definitions = page.definitions
@@ -132,21 +147,17 @@ export function mountPage(o: {
       showWords(page.words)
       metaText = rendered ? null : text // `rendered` may be put together from two texts
       ensureTabStop()
-      scroll.scrollTop = keep
-      void renderDiagrams(docEl)
-      showImages(docEl, images, true) // kept blocks' images are checked again too
-      o.refreshFind()
+      if (scroll.scrollTop !== keep) scroll.scrollTop = keep // setting it stops a glide
+      fillIn(true) // kept blocks' images are checked again too
     },
 
-    /** Some blocks were drawn again: fills in their diagrams and images. With `inCell`, skips folding/tab-stop work. */
+    /** Some blocks were drawn again: fills in what they hold. With `inCell`, only a table cell was. */
     partsDrawn(inCell = false): void {
       if (!inCell) {
-        if (blocksOf(docEl).length === 0) showEmpty()
+        if (!docEl.querySelector('.blk')) showEmpty()
         o.refreshFolds()
       }
-      void renderDiagrams(docEl)
-      showImages(docEl, images)
-      o.refreshFind()
+      fillIn()
       if (!inCell) ensureTabStop()
     },
 
