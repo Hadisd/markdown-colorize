@@ -1,5 +1,7 @@
 // Task lists: `- [ ] todo` and `1. [x] done`. render.ts draws each box as a button; clicking it
 // changes the one character between the brackets in the file.
+import { spanOf } from './blocks'
+import type { View } from './view'
 
 // A list item (inside quotes too) that starts with a box. marked, like GitHub, needs a space after
 // the box, and a list marker before it.
@@ -42,4 +44,51 @@ export function toggleTask(text: string, at: number): string | null {
     return null
   }
   return text.slice(0, at) + (c === ' ' ? 'x' : ' ') + text.slice(at + 1)
+}
+
+/** A click on a box ticks or clears it in the file, without opening its block (clicks.ts leaves buttons alone). One
+ *  click is one undo step. */
+export function mountTaskBoxes({ docEl, canEdit, file, page, draw, blockAt }: View, o: {
+  /** Where `blk` is in the file, with what is typed so far in an open table. */
+  placeOf: (blk: HTMLElement) => { from: number }
+  /** Closes whatever is being edited; `box` stays where it is on the screen. */
+  closeOpen: (box: HTMLElement) => void
+  editMarkdown: (blk: HTMLElement) => void
+}): void {
+  docEl.addEventListener('click', (event) => {
+    const box = (event.target as HTMLElement).closest<HTMLButtonElement>('button.task')
+    const blk = box?.closest<HTMLElement>('.blk')
+    if (!box || !blk || !canEdit || file.editing?.el === blk) {
+      return
+    }
+    event.preventDefault()
+    const boxIndex = Array.from(blk.querySelectorAll('button.task')).indexOf(box)
+    const expectedFrom = o.placeOf(blk).from + file.shiftOf(blk)
+    o.closeOpen(box) // another block being edited: finish it first, so this block's place in the file is current
+    const liveBlk = blk.isConnected ? blk : blockAt(expectedFrom, true)
+    const liveBox = blk.isConnected ? box : liveBlk?.querySelectorAll<HTMLButtonElement>('button.task')[boxIndex]
+    if (!liveBlk || !liveBox) {
+      return
+    }
+    const { from, to } = spanOf(liveBlk)
+    const boxes = Array.from(liveBlk.querySelectorAll('button.task'))
+    const marks = from >= 0 && to <= file.text.length ? taskMarks(file.text.slice(from, to)) : []
+    const at = from + (marks[boxes.indexOf(liveBox)] ?? -1)
+    const next = marks.length === boxes.length ? toggleTask(file.text, at) : null
+    if (next === null) {
+      o.editMarkdown(liveBlk) // the boxes and the Markdown do not line up: edit it by hand
+      return
+    }
+    if ((file.text[at] !== ' ') !== liveBox.classList.contains('done')) {
+      draw() // the page is behind the file; show it as it is rather than guess
+      return
+    }
+    file.change(next)
+    page.changedInPlace(liveBlk)
+    const done = next[at] !== ' '
+    liveBox.classList.toggle('done', done)
+    liveBox.classList.toggle('todo', !done)
+    liveBox.setAttribute('aria-pressed', String(done))
+    liveBox.setAttribute('aria-label', done ? 'Done' : 'To do')
+  })
 }
