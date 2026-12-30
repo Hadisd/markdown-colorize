@@ -7,6 +7,7 @@ export type LiveOptions = {
   onOpenLink: (url: string) => void
   onExit?: () => void
   onMove?: (direction: 'up' | 'down', cursor: number) => void
+  onMoveItem?: (direction: 'up' | 'down') => boolean | undefined
   onHistory?: (kind: 'undo' | 'redo') => void
   onJoin?: (direction: 'up' | 'down') => boolean
   onBoundary?: (direction: 'up' | 'down', column: number) => void
@@ -16,7 +17,7 @@ export type LiveEditor = {
   focus(): void
   setCursor(pos: number): void
   cursor(): number
-  cursorLine(): number | null
+  lineMiddle(at?: number): number | null
   selection(): { from: number; to: number } | null
   replace(edit: import('../format').FormatEdit): void
   /** Puts text at the cursor, in place of what is selected. */

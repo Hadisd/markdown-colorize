@@ -76,6 +76,10 @@ export function createOpenFile(doc: Pick<Doc, 'value' | 'change'>, historyChange
       file.text = next
       file.save()
     },
+    /** How much longer the open text is in the file than it was. What the + put in the editor is not there yet. */
+    grown(): number {
+      return file.editing && file.text !== file.before ? file.editing.editor.getText().length - file.editing.originalLength : 0
+    },
     /** The text another tool wrote: its line endings are the file's now. */
     received(next: string): string {
       eol = lineEnding(next, eol)

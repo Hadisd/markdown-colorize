@@ -88,6 +88,11 @@ export function createActions(chrome, address) {
       await click(word, nth)
       await press('Home')
     },
+    /** Clicks the `nth` item of a list, right of its marker. */
+    async clickItem(nth) {
+      const [x, y] = await evaluate(`(() => { const b = document.querySelectorAll('#doc li')[${nth}].getBoundingClientRect(); return [b.x + 20, b.y + b.height / 2] })()`)
+      await chrome.clickAt(x, y)
+    },
     /** Clicks beside the page: leaves what is open. */
     async clickAway() {
       await chrome.clickAt(1090, 760)
@@ -106,6 +111,27 @@ export function createActions(chrome, address) {
     },
     focusBlock: (nth) => evaluate(`[...document.querySelectorAll('.blk')].at(${nth}).focus()`),
     drag: async (word, nth = 0) => chrome.dragOver(await boxOf(word, nth)),
+    /** Takes the grip and holds it at the height of `word`, `aside` pixels to the right; `down` is 1 for the lower
+     *  half of its line and -1 for the upper one. */
+    async holdGrip(word, down = 1, aside = 0) {
+      await wait(40) // it is placed in the next frame
+      const [x, y] = await evaluate(`(() => { const b = document.querySelector('#grip').getBoundingClientRect(); return [b.x + 6, b.y + 12] })()`)
+      const held = await chrome.hold(x, y)
+      await held.moveTo(x, y + 5) // the editor closes now, which moves the lines under it a little
+      const [, top, , bottom] = await boxOf(word)
+      await held.moveTo(x + aside, (top + bottom) / 2 + down * 7)
+      return held
+    },
+    async dragGrip(word, down, aside) {
+      await (await this.holdGrip(word, down, aside)).release()
+      await wait(20)
+    },
+    /** Clicks the +, with Alt when `above`. */
+    async clickAdd(above = false) {
+      await wait(40)
+      await evaluate(`document.querySelector('#add-block').dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: ${above} }))`)
+      await wait(20)
+    },
     /** Selects from `start` letters into `first` to `end` letters into `last`, as a drag does. */
     select: (first, start, last, end) => inPage(`const [a, i] = placeOf(${JSON.stringify(first)}), [b, j] = placeOf(${JSON.stringify(last)}); a.parentElement.closest('.blk').focus(); getSelection().setBaseAndExtent(a, i + ${start}, b, j + ${end})`),
     /** Selects all that is in the element `selector`. */

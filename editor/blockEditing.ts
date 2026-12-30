@@ -4,6 +4,7 @@ import { gapsAt } from './addBlock'
 import { fitsReplacement } from './blockRanges'
 import { blocksOf, insertBlock, neighborOf, previousBlock, setSpan, shiftBlocksAfter, spanOf, tidyParts } from './blocks'
 import { el } from './dom'
+import { endsEmpty } from './listText'
 import { linelessAt, partAtSource, type PartHit } from './partialEdit'
 import type { View } from './view'
 
@@ -27,6 +28,8 @@ export function mountBlockEditing(view: View, o: {
   movable: () => HTMLElement | null
   /** Moves `blk` one place; gives it in its new one. */
   move: (blk: HTMLElement, direction: 'up' | 'down') => HTMLElement | null
+  /** Moves the item of a list that has the cursor; see `onMoveItem` in src/live.ts. */
+  moveItem: (direction: 'up' | 'down') => boolean | undefined
   /** Backspace at the start of what is open, or Delete at its end. */
   joinTo: (direction: 'up' | 'down', inCode: boolean) => void
   stepHistory: (kind: 'undo' | 'redo') => void
@@ -60,11 +63,11 @@ export function mountBlockEditing(view: View, o: {
     }
     const { el: box, editor, from, to, editFrom, originalLength, originalHtml, trackedHtml, hadNote, restore, stop } = file.editing
     const wasFolded = folds.isFolded(box) // a folded heading stays folded when its text changes
-    const delta = editor.getText().length - originalLength
+    const delta = file.grown()
     const changed = file.before !== file.text // else only looked at: nothing else on the page moved
     const text = file.editing.isNew && !changed ? '' : file.text.slice(from, to + delta)
     const above = previousBlock(box)
-    const before = editor.getText().slice(0, editor.cursor())
+    const before = editor.getText().slice(0, Math.min(editor.cursor(), originalLength + delta))
     const near = editFrom + before.trimEnd().length
     if (text !== '') file.left = { text: file.text, at: editFrom + before.length, near }
     file.editing = null
@@ -180,7 +183,11 @@ export function mountBlockEditing(view: View, o: {
     file.before = file.text
     const cursor = part?.cursor ?? (location === 'start' ? 0 : location === 'end' || hit ? raw.length : location.at - from)
     const pre = file.text.slice(0, from + (part?.from ?? 0)) + prefix
-    const post = suffix + file.text.slice(part ? from + part.to : to)
+    let post = suffix + file.text.slice(part ? from + part.to : to)
+    if (existing && hit?.kind !== 'code' && blk!.firstElementChild?.matches('ul, ol') && endsEmpty(raw)) {
+      initial ??= { text: `${raw} `, cursor: cursor > raw.lastIndexOf('\n') ? undefined : cursor }
+      post = post.replace(/^[ \t]+(?=\n|$)/, '') // the space that was there
+    }
     const trackedHtml = existing ? page.htmlOf(box) : undefined
     const originalHtml = existing && !part ? box.innerHTML : ''
     const hadNote = box.querySelector('.fn-ref, .fn-def') !== null
@@ -214,6 +221,7 @@ export function mountBlockEditing(view: View, o: {
         endEdit()
         o.stepHistory(kind)
       },
+      onMoveItem: o.moveItem,
       // A list item or a line of code is not the whole block: Esc first, then it can be moved.
       onMove: part ? undefined : (direction, cursor) => {
         if (!file.editing || o.movable() !== file.editing.el) return
@@ -267,7 +275,7 @@ export function mountBlockEditing(view: View, o: {
     editor.focus()
     if (typeof location !== 'string' && location.top !== undefined) {
       // Opened by a click: the line clicked stays under the pointer, or at least the block stays put.
-      const line = location.line === undefined ? null : editor.cursorLine()
+      const line = location.line === undefined ? null : editor.lineMiddle()
       scroll.scrollTop += line === null ? box.getBoundingClientRect().top - location.top : line - location.line!
     }
   }

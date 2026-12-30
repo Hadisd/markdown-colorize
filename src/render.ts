@@ -15,7 +15,7 @@ import { escapeHtml } from './render/text'
 import { countFileWords } from './render/words'
 
 export { highlight as highlightCode } from './render/highlight'
-export { listItemRanges } from './render/listItems'
+export { listItemRanges, listItems, type ListItem } from './render/listItems'
 export { ANCHOR_PREFIX } from './render/text'
 export { countBlockWords } from './render/words'
 

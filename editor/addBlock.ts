@@ -1,5 +1,5 @@
 // Adding a block: the + beside the grip opens a menu of kinds of block, and the one picked is put
-// under the active block (above it with Alt).
+// under the active block (above it with Alt). While a list is edited it adds an item there.
 import { icon } from './icon'
 import { openMenu, type Menu } from './menu'
 
@@ -29,6 +29,8 @@ export function gapsAt(text: string, at: number): { prefix: string; suffix: stri
 export function mountBlockAdding(o: {
   /** The block the + is for, if there is one. */
   active: () => HTMLElement | null
+  /** Adds an item to the list being edited, under the one with the cursor or above it. False when there is none. */
+  addItem: (above: boolean) => boolean
   /** Closes whatever is being edited and gives the place for a new block under (or above) `blk`. */
   begin: (blk: HTMLElement, above: boolean) => number
   add: (at: number, kind: Kind) => void
@@ -44,9 +46,6 @@ export function mountBlockAdding(o: {
   button.type = 'button'
   button.id = 'add-block'
   button.tabIndex = -1 // the keyboard has Shift+Enter
-  button.title = 'Add a block below (Shift+Enter), or above with Alt'
-  button.setAttribute('aria-label', 'Add a block')
-  button.setAttribute('aria-haspopup', 'menu')
   button.innerHTML = icon('<path d="M8 3.5v9M3.5 8h9"/>')
   button.hidden = true
 
@@ -75,7 +74,7 @@ export function mountBlockAdding(o: {
   button.addEventListener('mousedown', (event) => event.preventDefault()) // the block being edited stays open until the click
   button.addEventListener('click', (event) => {
     const blk = o.active()
-    if (blk) open(blk, event.altKey)
+    if (blk && !o.addItem(event.altKey)) open(blk, event.altKey)
   })
   return { button, open, close }
 }

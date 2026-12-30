@@ -16,26 +16,31 @@ export function placeAt(blocks: HTMLElement[], y: number): number {
 export function createDropLine(scroll: HTMLElement, docEl: HTMLElement): {
   /** Shows the line above `blocks[target]`, or below the last one. */
   show(blocks: HTMLElement[], target: number): void
+  /** Shows it at `y` in the window, from `left` to the right edge of the page. */
+  showAt(y: number, left: number): void
   hide(): void
 } {
   const line = document.createElement('div')
   line.className = 'drop-line'
   scroll.append(line)
+  const showAt = (y: number, left: number): void => {
+    const view = scroll.getBoundingClientRect()
+    if (!line.classList.contains('on')) line.style.transition = 'none' // appears in place, then glides
+    line.style.left = `${left - view.left}px`
+    line.style.width = `${docEl.getBoundingClientRect().right - parseFloat(getComputedStyle(docEl).paddingLeft) - left}px`
+    line.style.translate = `0 ${y - view.top + scroll.scrollTop - 1}px`
+    void line.offsetHeight
+    line.style.transition = ''
+    line.classList.add('on')
+  }
   return {
+    showAt,
     show(blocks, target) {
       const above = blocks[target - 1]?.getBoundingClientRect().bottom
       const below = blocks[target]?.getBoundingClientRect().top
-      const view = scroll.getBoundingClientRect()
       const doc = docEl.getBoundingClientRect()
       const pad = parseFloat(getComputedStyle(docEl).paddingLeft)
-      const at = above === undefined ? (below ?? doc.top + pad) - 6 : below === undefined ? above + 6 : (above + below) / 2
-      if (!line.classList.contains('on')) line.style.transition = 'none' // appears in place, then glides
-      line.style.left = `${doc.left - view.left + pad}px`
-      line.style.width = `${doc.width - 2 * pad}px`
-      line.style.translate = `0 ${at - view.top + scroll.scrollTop - 1}px`
-      void line.offsetHeight
-      line.style.transition = ''
-      line.classList.add('on')
+      showAt(above === undefined ? (below ?? doc.top + pad) - 6 : below === undefined ? above + 6 : (above + below) / 2, doc.left + pad)
     },
     hide: () => line.classList.remove('on')
   }

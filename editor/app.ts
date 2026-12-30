@@ -21,6 +21,7 @@ import { mountInView, resize } from './inView'
 import { mountLinks } from './links'
 import { askLocation, readLocation } from './locate'
 import { mountBlockMoving, moveRange, standsAlone } from './moveBlock'
+import { mountItemMoving } from './moveItem'
 import { createOpenFile } from './openFile'
 import { mountOutlineTree } from './outlineTree'
 import { mountOutsideEdits } from './outsideEdit'
@@ -122,6 +123,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     follow,
     movable: () => movable(),
     move: (blk, direction) => moving.step(blk, direction),
+    moveItem: (direction) => moving.stepItem(direction),
     joinTo: (direction, inCode) => joinTo(direction, inCode),
     stepHistory: (kind) => stepHistory(kind)
   })
@@ -196,12 +198,15 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   /** Where `blk` is in the file now, with what is typed in it so far. */
   const rangeOf = (blk: HTMLElement): { from: number; to: number } =>
     file.editing?.el === blk
-      ? { from: file.editing.from, to: file.editing.to + file.editing.editor.getText().length - file.editing.originalLength }
+      ? { from: file.editing.from, to: file.editing.to + file.grown() }
       : tables.sourceRange(blk)
   const REFUSED = 'Not moved: the Markdown would read differently there'
+  // ---- the same for an item of the list being edited (see moveItem.ts)
+  const items = mountItemMoving(view, { startEdit, closeOpen, refused: () => say(REFUSED) })
   // ---- adding one with the + beside the grip (see addBlock.ts)
   const adding = mountBlockAdding({
     active: movable,
+    addItem: items.add,
     begin: (blk, above) => {
       // A new block still empty is not in the file: the place it was opened for.
       const unused = file.editing?.el === blk && file.editing.isNew && file.text === file.before ? file.editing.pre.length - file.editing.prefix.length : null
@@ -225,6 +230,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     scroll,
     docEl,
     active: movable,
+    items,
     add: adding.button,
     topIsFixed: hasFrontMatter,
     refused: () => say(REFUSED),

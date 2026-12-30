@@ -79,7 +79,7 @@ export function mountWriting(view: View, o: {
     }
     const box = file.editing?.el
     if (box) jump(box, () => {
-      const line = file.editing?.editor.cursorLine() ?? null
+      const line = file.editing?.editor.lineMiddle() ?? null
       const view = scroll.getBoundingClientRect()
       if (line !== null && (line < view.top || line > view.bottom)) scroll.scrollTop += line - (view.top + view.bottom) / 2
     })

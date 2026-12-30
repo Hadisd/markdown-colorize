@@ -106,6 +106,20 @@ export async function startChrome() {
       await mouse('mouseReleased', x, y)
       await wait(20)
     },
+    /** Presses at `x`, `y` and keeps the button down until `release`. */
+    async hold(x, y) {
+      let at = [x, y]
+      await mouse('mouseMoved', x, y)
+      await mouse('mousePressed', x, y)
+      return {
+        async moveTo(x, y) {
+          at = [x, y]
+          await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1 })
+          await wait(20)
+        },
+        release: () => mouse('mouseReleased', ...at)
+      }
+    },
     async dragOver([left, top, right, bottom]) {
       const y = (top + bottom) / 2
       await mouse('mouseMoved', left, y)

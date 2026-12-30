@@ -25,7 +25,7 @@ export function mountClicks(view: View, o: {
     const snapshot = file.editing ? file.before : file.text
     const raw = snapshot.slice(from, to)
     const hit = place === undefined ? partAtPoint(blk, target, raw, x, y) : undefined
-    const resize = file.editing && { from: file.editing.editFrom, old: file.editing.originalLength, next: file.editing.editor.getText().length }
+    const resize = file.editing && { from: file.editing.editFrom, old: file.editing.originalLength, next: file.editing.originalLength + file.grown() }
     const rebase = (at: number): number => {
       if (file.editing?.el !== blk) return at + file.shiftOf(blk)
       if (!resize || at < resize.from) return at

@@ -223,7 +223,8 @@ function codePart(block: HTMLElement, raw: string, hit: PartHit): EditPart | und
   }
 }
 
-const lists = (parent: Element): Element[] => Array.from(parent.children).filter((el) => el.matches('ul, ol'))
+/** The lists right in `parent`, an item of a drawn list. */
+export const lists = (parent: Element): Element[] => Array.from(parent.children).filter((el) => el.matches('ul, ol'))
 
 function listHit(block: HTMLElement, target: HTMLElement, raw: string, x: number, y: number): PartHit | undefined {
   const list = block.firstElementChild

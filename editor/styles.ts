@@ -346,7 +346,7 @@ a:has(.badge) { text-decoration: none; }
 .part:not(:last-child) > .blk:last-child > :last-child,
 .part:not(:last-child) > .blk:last-child :is(li, li > p):last-child { margin-bottom: 0; }
 /* The block being dragged is over the other parts, and seen however far its own is scrolled away. */
-.part:has(> .moving) { content-visibility: visible; position: relative; z-index: 5; }
+.part:has(> .moving, > .blk > :is(ul, ol) li.moving) { content-visibility: visible; position: relative; z-index: 5; }
 /* Something in it is wider than the page, which then scrolls sideways. The margins stay inside, as in the others. */
 .part.wide { contain: none; content-visibility: visible; display: flow-root; }
 
@@ -380,11 +380,14 @@ a:has(.badge) { text-decoration: none; }
 #grip:hover, #add-block:hover { color: var(--fg); background: var(--code-bg); }
 @keyframes grip-in { from { opacity: 0; } }
 .drop-line { position: absolute; top: 0; height: 2px; border-radius: 2px; background: var(--lav); opacity: 0; pointer-events: none;
-  z-index: 4; will-change: translate; transition: translate .14s ease-out, opacity .1s; }
+  z-index: 6; will-change: translate; transition: translate .14s ease-out, opacity .1s; } /* over what is dragged */
 .drop-line.on { opacity: 1; }
-.blk.moving, #grip.held { will-change: translate; } /* their own layers: the page is not painted again */
-.blk.moving { position: relative; z-index: 5; background: var(--code-bg); pointer-events: none;
+.moving, #grip.held { will-change: translate; } /* their own layers: the page is not painted again */
+.moving { position: relative; z-index: 5; background: var(--code-bg); pointer-events: none;
   box-shadow: 0 0 0 8px var(--code-bg), 0 0 0 9px var(--line), 0 10px 28px rgb(0 0 0 / .35); }
+/* An item is among others close to it, which stay seen through it. Its frame goes around its bullet or number too. */
+li.moving { --side: -1.5em; opacity: .7; border-radius: 3px; box-shadow: 0 0 0 3px var(--code-bg), var(--side) 0 0 3px var(--code-bg),
+  0 0 0 4px var(--line), var(--side) 0 0 4px var(--line), 0 8px 20px rgb(0 0 0 / .3); }
 #grip.held { cursor: grabbing; }
 @media (max-width: 760px) { #grip, #add-block { width: 14px; } .blk.editing { padding: 4px; margin: 8px -4px; } .blk.editing-part { padding: 0; margin: 0; } }
 @media (prefers-reduced-motion: reduce) { .blk.editing, .code-line-editor, .list-item-editor, #grip, #add-block, #format-bar, #text-size { animation: none; } .drop-line { transition: none; } }

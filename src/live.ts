@@ -30,6 +30,9 @@ export type LiveOptions = {
   onHistory?: (kind: 'undo' | 'redo') => void
   /** Alt+up or Alt+down pressed where no line can move further in this block; `cursor` is its offset. */
   onMove?: (direction: 'up' | 'down', cursor: number) => void
+  /** Alt+up or Alt+down pressed: moves the item of a list that has the cursor. True when that is done or it stays, false
+   *  when it is at the edge of the block, which `onMove` then moves; undefined when the line is to be moved. */
+  onMoveItem?: (direction: 'up' | 'down') => boolean | undefined
   /** Backspace pressed at the very start (up) or Delete at the very end (down); true when that was handled. */
   onJoin?: (direction: 'up' | 'down') => boolean
   /** The cursor tried to move past the first line (up) or the last line (down), from `column`. */
@@ -43,8 +46,8 @@ export type LiveEditor = {
   setCursor(pos: number): void
   /** The cursor, as a character offset. */
   cursor(): number
-  /** The middle of the cursor's line, in window coordinates. */
-  cursorLine(): number | null
+  /** The middle of the cursor's line, or of the one at `at`, in window coordinates. */
+  lineMiddle(at?: number): number | null
   /** The selected range, or null: nothing selected, or a line of code is being edited. */
   selection(): { from: number; to: number } | null
   /** Replaces from..to and selects selFrom..selTo of the new text. */
@@ -123,11 +126,12 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     options.onHistory(kind)
     return true
   }
-  /** Alt+up and Alt+down move the line; at the first or last line, the whole block. */
+  /** Alt+up and Alt+down move the item of a list, or else the line; at the edge, the whole block. */
   const moveOut = (direction: 'up' | 'down') => (view: EditorView): boolean => {
-    if ((direction === 'up' ? moveLineUp : moveLineDown)(view)) return true
+    const moved = options.onMoveItem?.(direction)
+    if (moved ?? (direction === 'up' ? moveLineUp : moveLineDown)(view)) return true
     options.onMove?.(direction, view.state.selection.main.head)
-    return options.onMove !== undefined
+    return moved !== undefined || options.onMove !== undefined
   }
   const join = (direction: 'up' | 'down') => (view: EditorView): boolean => {
     const { empty, head } = view.state.selection.main
@@ -199,9 +203,9 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
       view.dispatch({ selection: { anchor: Math.max(0, Math.min(pos, view.state.doc.length)) } })
     },
     cursor: () => view.state.selection.main.head,
-    cursorLine() {
-      const at = view.coordsAtPos(view.state.selection.main.head)
-      return at && (at.top + at.bottom) / 2
+    lineMiddle(at = view.state.selection.main.head) {
+      const box = view.coordsAtPos(at)
+      return box && (box.top + box.bottom) / 2
     },
     selection() {
       const { from, to, empty } = view.state.selection.main

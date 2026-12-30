@@ -1,10 +1,11 @@
 // Moving a block: the block you clicked has a grip on its left. Dragging it moves the block's
 // Markdown to another place in the file; a folded heading takes its whole section along. Alt with the
-// up or down arrow moves it one place.
+// up or down arrow moves it one place. While a list is edited all this is for one item of it (moveItem.ts).
 import { blocksInView, blocksOf, countBefore, spanOf } from './blocks'
 import { createDropLine, placeAt } from './dropLine'
 import { levelOf } from './fold'
 import { icon } from './icon'
+import { slideFrom } from './slide'
 
 type Range = { from: number; to: number }
 
@@ -41,6 +42,24 @@ export function standsAlone(text: string, blocks: readonly Range[], { from, to }
   return !blocks.some((b) => ((b.from < from && b.to > from) || (b.from < to && b.to > to)) && (apart || !/^\s*(?:[-*+]|\d+[.)])\s/.test(text.slice(b.from, b.to))))
 }
 
+/** What is being dragged. */
+export type Dragged = {
+  /** What follows the pointer. */
+  moved: HTMLElement[]
+  /** How far below its place it is to be, to be where the pointer took it: closing an editor can move it. */
+  offset: number
+  /** Shows where it would land with the pointer at `y`, and `x` pixels to the right of where it was picked up. */
+  aim: (x: number, y: number) => void
+  /** Puts it there, or back. `by` is how far below its place the pointer had it; gives how far the grip has to slide. */
+  end: (drop: boolean, by: number) => number
+}
+/** The items of a list being edited: see moveItem.ts. */
+type Items = {
+  beside(): { el: HTMLElement; middle: number | null } | null
+  step(direction: 'up' | 'down'): number | boolean | undefined
+  lift(): Dragged | null
+}
+
 type Lifted = {
   /** The blocks being moved, and those that stay and can be seen, in page order. */
   moved: HTMLElement[]
@@ -49,28 +68,49 @@ type Lifted = {
   home: number
   range: Range
 }
-type Drag = Lifted & {
+type Drag = Dragged & {
+  startX: number
   startY: number
   startScroll: number
   maxScroll: number
-  target: number
   frame: number
 }
 
 // Every place a step tries renders the whole file. A block that swallows what follows it (a code fence
 // left open) is refused everywhere, so a step gives up after this many.
 const MAX_TRIES = 6
-const GLIDE_MS = 200
 /** A tab this wide or less has a narrower grip (styles.ts). */
 const NARROW_PX = 760
 
 const EDGE = 56 // px from the top or bottom of the view where dragging scrolls it
+
+/** What the grip and the + say they do. */
+const TIPS = {
+  block: ['Drag to move this block (or Alt+↑ and Alt+↓)', 'Add a block below (Shift+Enter), or above with Alt'],
+  item: ['Drag to move this item (or Alt+↑ and Alt+↓). Press Esc first to move the whole list', 'Add an item below, or above with Alt']
+}
+
+const topOf = (el: Element): number => el.getBoundingClientRect().top
+/** The middle of the first line of text in `el`, a block or an item. */
+export const firstLine = (el: HTMLElement): number => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) =>
+    n.textContent?.trim() && !n.parentElement?.closest('.anchor, .copy') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT)
+  const text = walker.nextNode()
+  const range = document.createRange()
+  if (text) {
+    range.setStart(text, 0)
+    range.setEnd(text, 1)
+  }
+  const box = text ? range.getBoundingClientRect() : null
+  return box?.height ? box.top + box.height / 2 : topOf(el) + 12
+}
 
 export function mountBlockMoving(o: {
   scroll: HTMLElement
   docEl: HTMLElement
   /** The block that was clicked (or has the focus), if it can be moved. */
   active: () => HTMLElement | null
+  items: Items
   /** The + button, kept beside the grip. */
   add: HTMLElement
   /** Closes whatever is being edited and gives the place of `blk` in the file. */
@@ -86,44 +126,36 @@ export function mountBlockMoving(o: {
   cancel(): void
   /** Moves `blk` past the block above or below it; null when it has nowhere to go. */
   step(blk: HTMLElement, direction: 'up' | 'down'): HTMLElement | null
+  /** Moves the item of a list that has the cursor; see `onMoveItem` in src/live.ts. */
+  stepItem(direction: 'up' | 'down'): boolean | undefined
 } {
-  const { scroll, docEl, add } = o
+  const { scroll, docEl, add, items } = o
   const grip = document.createElement('button')
   grip.type = 'button'
   grip.id = 'grip'
   grip.tabIndex = -1
-  grip.title = 'Drag to move this block (or Alt+↑ and Alt+↓)'
-  grip.setAttribute('aria-label', 'Drag to move this block')
   grip.innerHTML = icon('<path d="M6 3.5h.01M10 3.5h.01M6 8h.01M10 8h.01M6 12.5h.01M10 12.5h.01" stroke-width="2.2"/>')
   grip.hidden = true
   const line = createDropLine(scroll, docEl)
   scroll.append(grip, add)
 
-  let press: { blk: HTMLElement; y: number } | null = null
+  let press: { blk: HTMLElement; x: number; y: number } | null = null
   let drag: Drag | null = null
+  let x = 0
   let y = 0
   const blocks = (): HTMLElement[] => blocksOf(docEl)
-  const topOf = (el: Element): number => el.getBoundingClientRect().top
-  const glide = (el: HTMLElement, by: number): void => {
-    if (Math.abs(by) < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    el.animate([{ translate: `0 ${by}px` }, { translate: '0 0' }], { duration: GLIDE_MS, easing: 'cubic-bezier(.2, .8, .2, 1)' })
-  }
 
-  /** The middle of the block's first line of text. */
-  const firstLine = (blk: HTMLElement): number => {
-    const walker = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT, (n) =>
-      n.textContent?.trim() && !n.parentElement?.closest('.anchor, .copy') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT)
-    const text = walker.nextNode()
-    const range = document.createRange()
-    if (text) {
-      range.setStart(text, 0)
-      range.setEnd(text, 1)
-    }
-    const box = text ? range.getBoundingClientRect() : null
-    return box?.height ? box.top + box.height / 2 : topOf(blk) + 12
+  // ---- the grip follows the active block or item, and stays in view along a tall one
+  let named: keyof typeof TIPS | undefined
+  const nameFor = (kind: keyof typeof TIPS): void => {
+    if (kind === named) return
+    named = kind
+    ;[grip, add].forEach((button, i) => {
+      button.title = TIPS[kind][i]
+      button.setAttribute('aria-label', TIPS[kind][i].split(/ \(|[,.] /)[0])
+    })
+    add.setAttribute('aria-haspopup', kind === 'block' ? 'menu' : 'false')
   }
-
-  // ---- the grip follows the active block, and stays in view along a tall one
   let placing = 0
   const place = (): void => {
     if (placing || drag || press) return
@@ -137,19 +169,22 @@ export function mountBlockMoving(o: {
         return
       }
       // Read all layout metrics before writing styles/hidden to avoid forced synchronous layouts.
+      const item = items.beside()
+      const el = item?.el ?? blk
       const view = scroll.getBoundingClientRect()
-      const box = blk.getBoundingClientRect()
+      const box = el.getBoundingClientRect()
       const left = docEl.getBoundingClientRect().left
       const padLeft = parseFloat(getComputedStyle(docEl).paddingLeft)
       // A block that was just moved is still sliding: beside where it will be.
-      const sliding = parseFloat(getComputedStyle(blk).translate.split(' ')[1] ?? '') || 0
-      const lineMid = firstLine(blk)
+      const sliding = parseFloat(getComputedStyle(el).translate.split(' ')[1] ?? '') || 0
+      const lineMid = item?.middle ?? firstLine(el)
       // In a narrow tab a heading's fold chevron has this place; the grip is there while editing.
       const fold = blk.querySelector('button.fold')?.getBoundingClientRect()
       const wide = (!grip.hidden && grip.offsetWidth) || (innerWidth <= NARROW_PX ? 14 : 16)
       const hideForFold = !!fold?.width && fold.left < left + wide
       const top = Math.max(lineMid - sliding - 12, Math.min(view.top + 6, box.bottom - sliding - 26))
       const room = !fold?.width && padLeft >= 2 * wide
+      nameFor(item ? 'item' : 'block')
       grip.hidden = add.hidden = hideForFold
       if (hideForFold) return
       const relTop = top - view.top + scroll.scrollTop
@@ -165,6 +200,7 @@ export function mountBlockMoving(o: {
   new ResizeObserver(place).observe(docEl)
   for (const name of ['focusin', 'focusout']) docEl.addEventListener(name, place)
   scroll.addEventListener('scroll', place, { passive: true })
+  document.addEventListener('selectionchange', () => { if (items.beside()) place() }) // to another item
 
   // ---- dragging
   const follow = (): void => {
@@ -174,19 +210,10 @@ export function mountBlockMoving(o: {
     const near = y < view.top + EDGE ? (y - view.top - EDGE) / EDGE : y > view.bottom - EDGE ? (y - view.bottom + EDGE) / EDGE : 0
     // The block hanging below the page makes it taller: never scroll past its real end.
     if (near !== 0) scroll.scrollTop = Math.min(d.maxScroll, scroll.scrollTop + Math.max(-1, Math.min(1, near)) * 16)
-    const by = `0 ${y - d.startY + scroll.scrollTop - d.startScroll}px`
-    for (const el of [...d.moved, grip]) el.style.translate = by
-    const lo = placeAt(d.rest, y)
-    // The nearest place it may go; back where it was is always one.
-    d.target = d.home
-    for (let off = 0; off <= Math.abs(lo - d.home); off++) {
-      const near = [lo - off, lo + off].find((t) => fits(d, t))
-      if (near === undefined) continue
-      d.target = near
-      break
-    }
-    if (d.target !== d.home) line.show(d.rest, d.target)
-    else line.hide()
+    const by = y - d.startY + scroll.scrollTop - d.startScroll
+    grip.style.translate = `0 ${by}px`
+    for (const el of d.moved) el.style.translate = `0 ${by + d.offset}px`
+    d.aim(x - d.startX, y)
     d.frame = requestAnimationFrame(follow)
   }
 
@@ -241,7 +268,7 @@ export function mountBlockMoving(o: {
       moves.push([el, by])
     }
     for (const [el, by] of moves) {
-      for (const each of el === active ? [el, grip, add] : [el]) glide(each, by)
+      for (const each of el === active ? [el, grip, add] : [el]) slideFrom(each, by)
     }
   }
   /** Measures only blocks near the viewport (plus any lifted blocks): avoids querying thousands of off-screen blocks. */
@@ -254,18 +281,49 @@ export function mountBlockMoving(o: {
     return map
   }
 
-  const begin = (blk: HTMLElement, startY: number): boolean => {
-    const lifted = lift(blk)
-    if (!lifted) return false
+  const liftBlock = (blk: HTMLElement): Dragged | null => {
+    const d = lift(blk)
+    if (!d) return null
+    let target = d.home
+    return {
+      moved: d.moved,
+      offset: 0,
+      aim(_x, y) {
+        const lo = placeAt(d.rest, y)
+        // The nearest place it may go; back where it was is always one.
+        target = d.home
+        for (let off = 0; off <= Math.abs(lo - d.home); off++) {
+          const near = [lo - off, lo + off].find((t) => fits(d, t))
+          if (near === undefined) continue
+          target = near
+          break
+        }
+        if (target !== d.home) line.show(d.rest, target)
+        else line.hide()
+      },
+      end(drop, by) {
+        line.hide()
+        const before = tops(d.moved)
+        for (const el of d.moved) before.set(el, before.get(el)! + by)
+        const placed = drop && target !== d.home ? land(d, target, before, before.get(d.moved[0])!, false) : null
+        slide(before, placed ?? d.moved[0])
+        return 0 // the grip slid with the block
+      }
+    }
+  }
+
+  const begin = (blk: HTMLElement, startX: number, startY: number): boolean => {
+    const dragged = items.lift() ?? liftBlock(blk)
+    if (!dragged) return false
     drag = {
-      ...lifted,
+      ...dragged,
+      startX,
       startY,
       startScroll: scroll.scrollTop,
       maxScroll: scroll.scrollHeight - scroll.clientHeight,
-      target: -1,
       frame: 0
     }
-    for (const el of lifted.moved) el.classList.add('moving')
+    for (const el of dragged.moved) el.classList.add('moving')
     grip.classList.add('held')
     grip.hidden = false
     add.hidden = true
@@ -279,14 +337,11 @@ export function mountBlockMoving(o: {
     drag = null
     if (d) {
       cancelAnimationFrame(d.frame)
-      const before = tops(d.moved)
-      const lifted = topOf(d.moved[0])
+      const top = topOf(d.moved[0])
       for (const el of [...d.moved, grip]) el.style.translate = ''
       for (const el of d.moved) el.classList.remove('moving')
-      line.hide()
       grip.classList.remove('held')
-      const placed = drop && d.target >= 0 && d.target !== d.home ? land(d, d.target, before, lifted, false) : null
-      slide(before, placed ?? d.moved[0])
+      slideFrom(grip, d.end(drop, top - topOf(d.moved[0])))
     }
     place()
   }
@@ -295,13 +350,16 @@ export function mountBlockMoving(o: {
   grip.addEventListener('pointerdown', (event) => {
     const blk = event.button === 0 ? o.active() : null
     if (!blk) return
-    press = { blk, y: event.clientY }
+    press = { blk, x: event.clientX, y: event.clientY }
     grip.setPointerCapture(event.pointerId)
   })
   grip.addEventListener('pointermove', (event) => {
+    x = event.clientX
     y = event.clientY
-    if (!press || drag || Math.abs(y - press.y) < 4) return
-    if (!begin(press.blk, press.y)) end(false)
+    if (!press || drag) return
+    const aside = items.beside() ? x - press.x : 0 // moves an item in or out, but no block
+    if (Math.hypot(aside, y - press.y) < 4) return
+    if (!begin(press.blk, press.x, press.y)) end(false)
   })
   grip.addEventListener('pointerup', () => end(true))
   grip.addEventListener('pointercancel', () => end(false))
@@ -347,6 +405,15 @@ export function mountBlockMoving(o: {
       place()
       requestAnimationFrame(() => { stepped = performance.now() })
       return placed
+    },
+    stepItem(direction) {
+      if (drag || late) return true
+      const moved = items.step(direction)
+      if (typeof moved !== 'number') return moved
+      for (const button of [grip, add]) slideFrom(button, moved)
+      place()
+      requestAnimationFrame(() => { stepped = performance.now() })
+      return true
     }
   }
 }

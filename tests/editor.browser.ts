@@ -75,6 +75,9 @@ async function foldAllReads() {
   equal(await reads(200), await reads(20), 'reads of the block list')
 }
 
+/** No list is being edited. */
+const NO_ITEMS = { beside: () => null, step: () => undefined, lift: () => null }
+
 /** A block refused everywhere is given up on quickly; one that fits still moves. */
 function steps() {
   const { scroll, docEl, placer, close } = page()
@@ -84,7 +87,7 @@ function steps() {
   const draw = () => placer.place(renderBlocks(text).blocks)
   draw()
   const moving = mountBlockMoving({
-    scroll, docEl, active: () => null, add: document.createElement('button'), topIsFixed: () => false,
+    scroll, docEl, active: () => null, items: NO_ITEMS, add: document.createElement('button'), topIsFixed: () => false,
     begin: (blk) => ({ ...spanOf(blk) }),
     refused: () => { refused++ },
     drop: (range, at, apart) => {
@@ -112,7 +115,7 @@ async function gripAfterMove() {
   draw()
   let active: HTMLElement | null = blocksOf(docEl)[2]
   const moving = mountBlockMoving({
-    scroll, docEl, active: () => active, add: document.createElement('button'), topIsFixed: () => false,
+    scroll, docEl, active: () => active, items: NO_ITEMS, add: document.createElement('button'), topIsFixed: () => false,
     begin: (blk) => ({ ...spanOf(blk) }), refused() {},
     drop: (range, at) => {
       text = moveRange(text, range.from, range.to, Math.min(at, text.length))!.text

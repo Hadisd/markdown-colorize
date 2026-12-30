@@ -8,7 +8,7 @@ A colorful view for Markdown and MDX files that you can edit in place.
 - **Tables, tasks and callouts:** add rows and columns, tick boxes, use `> [!NOTE]` and friends.
 - **Code, math and diagrams:** 25+ languages, `$formulas$` and `mermaid`.
 - **Images:** paste a screenshot or drop a file, and it is saved beside the document.
-- **Drag to move** a block, or add a new one with **+**.
+- **Drag to move** a block or a list item, or add a new one with **+**.
 - **Find, outline and folding** for long files.
 - **Light, dark and dim** colors.
 
