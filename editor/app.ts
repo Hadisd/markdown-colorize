@@ -13,7 +13,7 @@ import { mountFind } from './find'
 import { mountFolding } from './fold'
 import { mountFoldAll } from './foldAll'
 import { isInline, selectDrawn } from './drawnText'
-import { BLOCK_START, cutText, formatRange, hasFormat, onlyText } from './format'
+import { BLOCK_START, cutText, formatRange, hasFormat, markLength, onlyText } from './format'
 import { formatTarget } from './formatTarget'
 import { FRONT_MATTER } from './frontMatter'
 import { mountHistoryButtons } from './historyButtons'
@@ -864,7 +864,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
       return
     }
     const raw = markdownOf(blk)
-    let at = here && here.cell === undefined ? here.at - from : start ? codeIn(blk, raw)?.from ?? 0 : textEnd(raw)
+    let at = here && here.cell === undefined ? here.at - from : start ? codeIn(blk, raw)?.from ?? markLength(raw) : textEnd(raw)
     if (at > raw.length) {
       if (/^ +$/.test(current.slice(to, from + at))) setSpan(blk, from, from + at) // the spaces typed last
       else at = raw.length
@@ -936,7 +936,10 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
       const raw = current.slice(spanOf(above).from, from)
       const canJoin = (blk: HTMLElement): boolean => isInline(blk, markdownOf(blk)) && !blk.classList.contains('fold-hidden')
       if (canJoin(above) && canJoin(below) && textEnd(raw) === raw.length) {
-        takeOut({ from, to, text: '', at: 0 })
+        const textFrom = to + markLength(current.slice(to, spanOf(below).to)) // it is no heading or item any more
+        // What is left of a numbered list goes on after a blank line only: it cannot start at 2 right under a text.
+        const line = above === below ? '' : /^.*\n(?=[ \t]*\d{1,9}[.)][ \t])/.exec(current.slice(textFrom))?.[0] ?? ''
+        takeOut({ from, to: textFrom + line.length, text: line && `${line}\n`, at: 0 })
         return
       }
     }

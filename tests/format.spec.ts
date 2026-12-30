@@ -1,7 +1,7 @@
 // Inline formats put on and taken off a selection. Run with `npm test`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cutText, formatRange, formatsAt, joined, onlyText, sourceRange, type Format } from '../editor/format.ts'
+import { cutText, formatRange, formatsAt, joined, markLength, onlyText, sourceRange, type Format } from '../editor/format.ts'
 import { renderBlocks } from '../src/render.ts'
 
 /** «» marks the selection, before and after. */
@@ -156,4 +156,11 @@ test('two formats of a kind that meet become one', () => {
     ['x **a**', '**b** y', 'x **a|b** y'], ['***a***', '***b***', '***a|b***'], ['`a`', '`b`', '`a|b`'], ['[a](u)', '[b](u)', '[a|b](u)'],
     ['[a](u)', '[b](v)', '[a](u)|[b](v)'], ['**a**', '*b*', '**a**|*b*'], ['**a**', ' **b**', '**a**| **b**'], ['a', '**b**', 'a|**b**']
   ]) assert.equal(joined(a, b).join('|'), both)
+})
+
+test('the marks before a text: quote, heading, item, task box, but not a box alone', () => {
+  const cases: [string, number][] = [
+    ['text', 0], ['# T', 2], ['- a', 2], ['12. a', 4], ['- [ ] a', 6], ['> - a', 4], ['  a', 2], ['[ ] a', 0], ['[x] a', 0], ['#a', 0], ['**b**', 0]
+  ]
+  for (const [raw, length] of cases) assert.equal(markLength(raw), length, raw)
 })

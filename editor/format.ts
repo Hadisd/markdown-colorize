@@ -12,6 +12,11 @@ const MARK: Record<Exclude<Format, 'link'>, string> = { bold: '**', italic: '*',
 const FILL = '\uFFFC' // stands for text that holds no markers, but is not a space either
 // What starts a line before its text: quote marks, then a heading or list mark, then a task box.
 export const LINE_START = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?/
+/** How much of the Markdown `raw` stands before its text: the marks of LINE_START, but not a task box alone, which is text. */
+export function markLength(raw: string): number {
+  const [mark] = LINE_START.exec(raw)!
+  return /^[ \t]*\[/.test(mark) ? 0 : mark.length
+}
 const LINK = /(!?)\[((?:[^[\]\n]|\[[^\]\n]*\])*)\](\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)|\[[^\]\n]*\])/g
 const MATH = /\$\$[^\n]+?\$\$|\$(?!\s)(?:\\.|[^\\$\n])+?(?<!\s)\$(?!\d)/g
 
