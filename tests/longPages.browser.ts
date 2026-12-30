@@ -122,7 +122,8 @@ async function inView() {
   close()
 }
 
-/** With another text size the line being read stays at the top, and only what is in view is laid out. */
+/** With another text size the line being read stays at the top, and only what is in view is laid out: at most three
+ *  parts where the smaller or larger page leaves the view, and three where the line being read is. */
 async function anotherSize() {
   const { scroll, docEl, isLaidOut, blank, close } = longPage(uneven)
   const reading = blocksOf(docEl)[315]
@@ -138,7 +139,7 @@ async function anotherSize() {
   equal(above(), 0.6, 'how much of the block is above the view')
   for (const size of ['30px', '8px', '22px']) {
     resize(docEl, () => { docEl.style.fontSize = size })
-    equal([above(), blank(), Array.from(docEl.children).filter((part) => isLaidOut(part.firstElementChild!)).length <= 3], [0.6, 0, true], `at ${size}`)
+    equal([above(), blank(), Array.from(docEl.children).filter((part) => isLaidOut(part.firstElementChild!)).length <= 6], [0.6, 0, true], `at ${size}`)
     await frames(3)
     equal([above(), blank()], [0.6, 0], `at ${size}, some frames later`)
   }
@@ -237,7 +238,7 @@ async function takingOver() {
   const { scroll, marked, goTo, isThere, close } = sections()
   goTo(20)
   await frames(3)
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' }))
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }))
   equal(isThere(20), true, 'there at once, with a key')
   goTo(35)
   await frames(8)

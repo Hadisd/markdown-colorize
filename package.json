@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "test": "node tools/test.mjs",
+    "test:app": "node tools/test-app.mjs",
     "test:browser": "node tools/test-browser.mjs",
     "typecheck": "tsc -p tsconfig.all.json"
   },
