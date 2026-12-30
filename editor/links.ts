@@ -1,6 +1,9 @@
 // Links and the Copy buttons on the page.
 import type { Location } from './locate'
 
+/** How long a copy button says how it went. */
+const COPIED_MS = 1200
+
 export function mountLinks(o: {
   request: (name: string, input: Record<string, unknown>) => Promise<unknown>
   goTo: (id: string) => void
@@ -38,7 +41,7 @@ export function mountLinks(o: {
       button,
       setTimeout(() => {
         button.textContent = 'Copy'
-      }, 1200)
+      }, COPIED_MS)
     )
   }
   document.addEventListener('click', (event) => {

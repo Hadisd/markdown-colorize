@@ -11,6 +11,9 @@ import type { FormatEdit } from '../editor/format'
 import { colorField, refreshCodeColors } from './live/colors'
 import { continueOrLeave, listIndent, pasteLink, pasteMarkdown, tableTab, toggleFormat } from './live/commands'
 
+/** Code is colored again once typing has stopped for this long. */
+const RECOLOR_MS = 120
+
 export type LiveOptions = {
   doc: string
   /** Present when editing just a line of code inside a Markdown fence. */
@@ -163,7 +166,7 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
         clearTimeout(highlightTimer)
         highlightTimer = setTimeout(() => {
           update.view.dispatch({ effects: refreshCodeColors.of(null) })
-        }, 120)
+        }, RECOLOR_MS)
         if (!update.transactions.some((tr) => tr.annotation(Transaction.remote))) options.onChange(update.state.doc.toString())
       }
     }),

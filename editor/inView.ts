@@ -10,6 +10,8 @@ import { countBefore, firstShownBlockBelow, previousBlock } from './blocks'
 /** How long a step may take, and how long the reader must have done nothing before one. */
 const STEP_MS = 8
 const QUIET_MS = 250
+/** A scroll this soon after a step comes from the step. */
+const STEP_SCROLL_MS = 100
 /** About how tall a block is. */
 const BLOCK_PX = 60
 
@@ -204,7 +206,7 @@ export function mountInView({ scroll, docEl }: { scroll: HTMLElement; docEl: HTM
   followScroll(scroll, docEl)
   scroll.addEventListener('scroll', () => {
     // A step gives the parts above the view another height, and the browser scrolls to keep the place: nobody did.
-    if (performance.now() - steppedAt > 100) usedAt = performance.now()
+    if (performance.now() - steppedAt > STEP_SCROLL_MS) usedAt = performance.now()
   }, { passive: true })
 
   /** Something in `nodes` changed: the parts that hold them may have another height. */

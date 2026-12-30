@@ -1,7 +1,7 @@
 // The text selected on the drawn page as a place in the file, to take it out or type over it.
 import { spanOf } from './blocks'
 import { isInline, textOffsets } from './drawnText'
-import { cutText, LINE_START, onlyText, sourceRange } from './format'
+import { cutText, LINE_START, LINK_TARGET, onlyText, sourceRange } from './format'
 import { codeIn } from './partialEdit'
 
 type Place = { from: number; to: number }
@@ -10,6 +10,9 @@ type Place = { from: number; to: number }
 export type Change = (Place & { blocks: true }) | (Place & { blocks?: undefined; text: string; at: number })
 /** The selection taken out of the file, with its own Markdown, or a part of the text drawn in a table cell. */
 export type Selected = { change: Change; taken: string } | { cell: HTMLElement; before: string; drawn: string }
+
+/** What ends formats and links between a word and the space after it. */
+const CLOSING_MARKS = new RegExp(String.raw`^(?:[*_~=\`]|\]${LINK_TARGET})+(?=[ \t])`)
 
 const FOLDED = 'Not changed: some of the selected text is folded'
 const PARTLY = 'Not changed: select all of the code block, table or formula'
@@ -56,7 +59,7 @@ export function placeIn(raw: string, before: string, drawn: string): Place | nul
   // Marks can be between a word and the space beside it.
   const [leading, trailing] = [/^[ \t]*/, /[ \t]*$/].map((spaces) => spaces.exec(drawn)![0].length)
   if (leading > 0) from -= /(?<=[ \t])[*_~=`[]+$/.exec(raw.slice(0, from))?.[0].length ?? 0
-  if (trailing > 0) to += /^(?:[*_~=`]|\](?:\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)|\[[^\]\n]*\]))+(?=[ \t])/.exec(raw.slice(to))?.[0].length ?? 0
+  if (trailing > 0) to += CLOSING_MARKS.exec(raw.slice(to))?.[0].length ?? 0
   for (let n = leading; n > 0 && isSpace(from - 1); n--) from--
   for (let n = trailing; n > 0 && isSpace(to); n--) to++
   return { from, to }

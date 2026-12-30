@@ -1,5 +1,8 @@
 import { listItemRanges } from './vendor/render.js'
 
+/** The most Markdown there can be between two letters that are side by side on the page. */
+const MAX_MARKS = 120
+
 export type PartHit = { from: number; cursor: number } & (
   { kind: 'code' } | { kind: 'list'; item: HTMLElement; length: number }
 )
@@ -81,7 +84,7 @@ export function sourceOffsetAt(root: HTMLElement, raw: string, x: number, y: num
   for (const ch of before.toString()) {
     if (space.test(ch)) continue
     const next = raw.indexOf(ch, at)
-    if (next < 0 || next - at > 120) return undefined
+    if (next < 0 || next - at > MAX_MARKS) return undefined
     at = next + ch.length
   }
   return at

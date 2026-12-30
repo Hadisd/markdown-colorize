@@ -10,6 +10,7 @@ import { isTree } from '../tree'
 type DecoOptions = { codeLang?: string; highlight?: (code: string, lang: string) => string }
 type Colors = { syntax: DecorationSet; code: DecorationSet; hasCode: boolean }
 
+const PARSE_MS = 150 // the longest a letter typed waits for the text to be read
 const MAX_DECORATED = 400_000 // characters; a bigger block stays plain so typing stays fast
 
 /** Turns highlight.js output into [from, to, class] ranges over the plain code; null if it is not shaped as expected. */
@@ -92,7 +93,7 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
   }
 
   const codeSpans: [number, number][] = fmEnd > 0 ? [[0, fmEnd]] : []
-  const tree = ensureSyntaxTree(state, doc.length, 150) ?? syntaxTree(state)
+  const tree = ensureSyntaxTree(state, doc.length, PARSE_MS) ?? syntaxTree(state)
   tree.iterate({
     enter: (n) => {
       if (n.to <= fmEnd && n.name !== 'Document') {

@@ -19,6 +19,8 @@ const makeHighlight = (ranges: AbstractRange[]): unknown => {
 }
 
 const MAX_MATCHES = 5000
+/** A longer selection is not something to look for. */
+const MAX_PICKED = 80
 // Text you cannot see (.katex-mathml is KaTeX's hidden copy of each formula, for screen readers;
 // .anchor is the display:none "#" inside each heading) or that is not the file's.
 const NOT_TEXT = '.copy, .anchor, script, style, .katex-mathml'
@@ -180,7 +182,7 @@ export function mountFind(parts: {
     changes.observe(docEl, { childList: true, characterData: true, subtree: true })
     toggle.setAttribute('aria-pressed', 'true')
     const picked = window.getSelection()?.toString().trim() ?? ''
-    if (picked && picked.length <= 80 && !picked.includes('\n')) {
+    if (picked && picked.length <= MAX_PICKED && !picked.includes('\n')) {
       input.value = picked
     }
     input.focus()

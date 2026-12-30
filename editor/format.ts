@@ -9,16 +9,24 @@ type Marker = [from: number, to: number]
 type Span = { kind: Format; open: Marker; close: Marker }
 
 const MARK: Record<Exclude<Format, 'link'>, string> = { bold: '**', italic: '*', strike: '~~', mark: '==', code: '`' }
+/** Only a few markers can be between two letters that are side by side on the page. */
+const MAX_MARKERS = 12
 const FILL = '\uFFFC' // stands for text that holds no markers, but is not a space either
 // What starts a line before its text: quote marks, then a heading or list mark, then a task box.
 export const LINE_START = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?/
+/** Where a link goes, after its text: `(address)`, with brackets in it or not, or `[name]`. */
+export const LINK_TARGET = String.raw`(?:\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)|\[[^\]\n]*\])`
+const LINK = new RegExp(String.raw`(!?)\[((?:[^[\]\n]|\[[^\]\n]*\])*)\](${LINK_TARGET})`, 'g')
+const MATH = /\$\$[^\n]+?\$\$|\$(?!\s)(?:\\.|[^\\$\n])+?(?<!\s)\$(?!\d)/g
+
 /** How much of the Markdown `raw` stands before its text: the marks of LINE_START, but not a task box alone, which is text. */
 export function markLength(raw: string): number {
   const [mark] = LINE_START.exec(raw)!
   return /^[ \t]*\[/.test(mark) ? 0 : mark.length
 }
-const LINK = /(!?)\[((?:[^[\]\n]|\[[^\]\n]*\])*)\](\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)|\[[^\]\n]*\])/g
-const MATH = /\$\$[^\n]+?\$\$|\$(?!\s)(?:\\.|[^\\$\n])+?(?<!\s)\$(?!\d)/g
+
+/** Whether `text` is a web address and nothing else. */
+export const isWebAddress = (text: string): boolean => /^https?:\/\/\S+$/.test(text)
 
 const blank = (text: string, from: number, to: number, fill: string): string =>
   text.slice(0, from) + fill.repeat(to - from) + text.slice(to)
@@ -261,8 +269,7 @@ export function sourceRange(raw: string, before: string, selected: string): { fr
   let at = 0
   const next = (ch: string): number => {
     const i = text.indexOf(ch, at)
-    // Only a few markers can be between two letters that are side by side on the page.
-    if (i < 0 || text.slice(at, i).replace(/\s/g, '').length > 12) return -1
+    if (i < 0 || text.slice(at, i).replace(/\s/g, '').length > MAX_MARKERS) return -1
     at = i + ch.length
     return i
   }

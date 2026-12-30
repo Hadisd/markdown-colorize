@@ -60,6 +60,9 @@ type Drag = Lifted & {
 // Every place a step tries renders the whole file. A block that swallows what follows it (a code fence
 // left open) is refused everywhere, so a step gives up after this many.
 const MAX_TRIES = 6
+const GLIDE_MS = 200
+/** A tab this wide or less has a narrower grip (styles.ts). */
+const NARROW_PX = 760
 
 const EDGE = 56 // px from the top or bottom of the view where dragging scrolls it
 
@@ -103,7 +106,7 @@ export function mountBlockMoving(o: {
   const topOf = (el: Element): number => el.getBoundingClientRect().top
   const glide = (el: HTMLElement, by: number): void => {
     if (Math.abs(by) < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    el.animate([{ translate: `0 ${by}px` }, { translate: '0 0' }], { duration: 200, easing: 'cubic-bezier(.2, .8, .2, 1)' })
+    el.animate([{ translate: `0 ${by}px` }, { translate: '0 0' }], { duration: GLIDE_MS, easing: 'cubic-bezier(.2, .8, .2, 1)' })
   }
 
   /** The middle of the block's first line of text. */
@@ -143,7 +146,7 @@ export function mountBlockMoving(o: {
       const lineMid = firstLine(blk)
       // In a narrow tab a heading's fold chevron has this place; the grip is there while editing.
       const fold = blk.querySelector('button.fold')?.getBoundingClientRect()
-      const wide = (!grip.hidden && grip.offsetWidth) || (innerWidth <= 760 ? 14 : 16)
+      const wide = (!grip.hidden && grip.offsetWidth) || (innerWidth <= NARROW_PX ? 14 : 16)
       const hideForFold = !!fold?.width && fold.left < left + wide
       const top = Math.max(lineMid - sliding - 12, Math.min(view.top + 6, box.bottom - sliding - 26))
       const room = !fold?.width && padLeft >= 2 * wide

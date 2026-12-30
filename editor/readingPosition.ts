@@ -3,6 +3,9 @@ import { fingerprintText } from './fingerprint'
 import { jump } from './inView'
 import type { Location } from './locate'
 
+/** The place is saved once the page has stood still for this long. */
+const SAVE_MS = 150
+
 export type ReadingPosition = { top: number; from: number; offset: number }
 type Store = { get(key: string): Promise<unknown>; set(key: string, value: ReadingPosition): Promise<unknown> }
 
@@ -75,7 +78,7 @@ export function trackReadingPosition(options: {
     interacted = true // also covers find/outline and other programmatic navigation
     if (timer === undefined) flush()
     clearTimeout(timer)
-    timer = setTimeout(() => { timer = undefined; flush() }, 150)
+    timer = setTimeout(() => { timer = undefined; flush() }, SAVE_MS)
   }
   const onIntent = (): void => {
     interacted = true

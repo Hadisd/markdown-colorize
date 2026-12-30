@@ -4,7 +4,7 @@ import { gapsAt } from './addBlock'
 import type { StartEdit } from './blockEditing'
 import { setSpan, shownBeside, spanOf } from './blocks'
 import { isInline, selectDrawn } from './drawnText'
-import { BLOCK_START, cutText, formatRange, hasFormat, markLength, onlyText } from './format'
+import { BLOCK_START, cutText, formatRange, hasFormat, isWebAddress, markLength, onlyText } from './format'
 import type { formatTarget } from './formatTarget'
 import { jump } from './inView'
 import { withPlainBreaks } from './openFile'
@@ -164,7 +164,7 @@ export function mountWriting(view: View, o: {
       let text = withPlainBreaks(pasted)
       if (!blk) {
         // A web address over some words makes a link of them, as it does in an open block.
-        const target = /^https?:\/\/\S+$/.test(text.trim()) ? toFormat() : null
+        const target = isWebAddress(text.trim()) ? toFormat() : null
         const link = target && formatRange(target.text, target.from, target.to, 'link')
         if (target && link?.insert.endsWith(']()')) target.apply(link, 'link')
         else if (typing.takeOut(hasFormat(text)) === null) return // plain text takes the format of what it replaces

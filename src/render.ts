@@ -316,6 +316,8 @@ const tryIncremental = (
   return { pieces, ...definitionsOf(pieces) }
 }
 
+/** A tag that is not closed within this many pieces is taken as never closed. */
+const MAX_WRAPPED = 200
 /**
  * Markdown cuts `<p align="center">`, a blank line, an image, a blank line and `</p>` into three
  * pieces; GitHub joins their HTML back into one element. Drawn as separate blocks the browser would
@@ -327,7 +329,7 @@ const joinWrappingHtml = (pieces: Piece[], text: string): Piece[] => {
   for (let i = 0; i < pieces.length; i++) {
     let depth = pieces[i].html ? openTags(pieces[i].source) : 0
     let j = i
-    while (depth > 0 && j + 1 < pieces.length && j - i < 200) {
+    while (depth > 0 && j + 1 < pieces.length && j - i < MAX_WRAPPED) {
       j++
       if (pieces[j].html) {
         depth += openTags(pieces[j].source)

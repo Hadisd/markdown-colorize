@@ -5,7 +5,7 @@ import { indentLess, indentMore } from '@codemirror/commands'
 import { insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown'
 import { syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
-import { BLOCK_START, formatRange, joined } from '../../editor/format'
+import { BLOCK_START, formatRange, isWebAddress, joined } from '../../editor/format'
 
 /** Ctrl/Cmd+B and +I: puts the format on the selection or takes it off, as the format bar does. With
  *  nothing selected, types the marks around the cursor, or removes them when nothing is between them. */
@@ -137,7 +137,7 @@ export const pasteLink = (event: ClipboardEvent, view: EditorView): boolean => {
   const range = view.state.selection.main
   const pasted = event.clipboardData?.getData('text/plain').trim() ?? ''
   const label = view.state.sliceDoc(range.from, range.to)
-  if (range.empty || label.includes('\n') || !/^https?:\/\/\S+$/.test(pasted)) {
+  if (range.empty || label.includes('\n') || !isWebAddress(pasted)) {
     return false
   }
   for (let node: SyntaxNode | null = syntaxTree(view.state).resolveInner(range.from, 1); node; node = node.parent) {
