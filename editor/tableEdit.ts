@@ -58,6 +58,8 @@ export function mountTableEditing(o: {
   rendered: (finished?: boolean) => void
   /** Edit the whole block as Markdown. */
   editMarkdown: (blk: HTMLElement) => void
+  /** A table is left; `cell` counts its cells row by row up to the one edited last. */
+  left: (blk: HTMLElement, cell: number) => void
   /** Undo the last step of the page. */
   undoPage: () => void
 }): TableEditing {
@@ -180,6 +182,7 @@ export function mountTableEditing(o: {
     } else {
       o.rendered(true)
     }
+    o.left(session.blk, session.row * session.table.aligns.length + session.col)
   }
 
   const move = (row: number, col: number): void => {

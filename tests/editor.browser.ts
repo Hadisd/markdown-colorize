@@ -12,6 +12,9 @@ import type { Prefs } from '../editor/prefs'
 import { mountShell } from '../editor/shell'
 import { CSS } from '../editor/styles'
 import { mountTableEditing } from '../editor/tableEdit'
+import { partWith } from '../editor/partialEdit'
+import { placeIn, selectedText } from '../editor/selectedText'
+import { mountTyping } from '../editor/typing'
 import { renderBlocks } from '../src/render'
 import { createBlockPlacer } from '../editor/placeBlocks'
 import { equal, page, pause, runAll } from './browserPage'
@@ -232,7 +235,7 @@ function tableCells() {
     docEl, canEdit: () => true, whenReleased: (close) => close(), text: () => text, write: (next) => { text = next },
     record: (before, after) => { if (before !== after) steps++ },
     render: (markdown) => renderBlocks(markdown, { definitions: '' }).blocks.map((b) => b.html).join(''),
-    rendered() {}, editMarkdown() {}, undoPage() {}
+    rendered() {}, editMarkdown() {}, left() {}, undoPage() {}
   })
   const cells = () => Array.from(blk.querySelectorAll<HTMLElement>('th, td'))
   const press = (key: string) => tables.cell()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
@@ -306,6 +309,154 @@ async function textSize() {
   style.remove()
 }
 
+/** The line of code or list item that typing goes on in. */
+function partsWith() {
+  const at = (raw: string, mark: string) => {
+    const { docEl, placer, close } = page()
+    placer.place(renderBlocks(raw).blocks)
+    const hit = partWith(blocksOf(docEl)[0], raw, raw.indexOf(mark) + mark.length)
+    close()
+    return hit && [hit.kind, raw.slice(hit.from, hit.from + (hit.kind === 'list' ? hit.length : hit.cursor))]
+  }
+  equal(at('```js\none\ntwo\n```', 'one'), ['code', 'one'], 'a line of code')
+  equal(at('```js\none\ntwo\n```', '```js'), undefined, 'the fence')
+  equal(at('- one\n- two\n  - sub', 'one'), ['list', '- one'], 'an item')
+  equal(at('- one\n- two\n  - sub', 'two'), ['list', '- two\n  - sub'], 'an item with a list in it')
+  equal(at('- one\n- two\n  - sub', 'sub'), ['list', '  - sub'], 'an item of that list')
+  equal(at('- one', 'one'), undefined, 'a list of one item')
+  equal(at('Text', 'Text'), undefined, 'a paragraph')
+}
+
+/** What of the file a selection on the page stands for, and when it is refused. */
+function selections() {
+  const text = '# Title\n\nSome **bold** text\n\n- one\n- two\n\n```js\nlet a\nlet b\n```\n\n| h |\n| - |\n| c |\n\nEnd here\n'
+  const { docEl, placer, close } = page()
+  placer.place(renderBlocks(text).blocks)
+  const place = (word: string): [Text, number] => {
+    const walker = document.createTreeWalker(docEl, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) if (n.data.includes(word)) return [n, n.data.indexOf(word)]
+    throw new Error(`no ${word}`)
+  }
+  /** From the start of the word `a` to the end of the word `b`. */
+  const range = (a: string, b: string) => {
+    const r = document.createRange()
+    r.setStart(...place(a))
+    const [node, at] = place(b)
+    r.setEnd(node, at + b.length)
+    return r
+  }
+  const taken = (a: string, b: string, erase = true) => {
+    const found = selectedText(docEl, range(a, b), text, erase)
+    if (!found || typeof found === 'string') return found
+    if ('cell' in found) return ['cell', found.drawn]
+    // What is there now, with | for the cursor.
+    const { change } = found
+    return change.blocks ? ['whole', found.taken] : `${change.text.slice(0, change.at)}|${change.text.slice(change.at)}`
+  }
+  equal(taken('Some', 'Some'), '| **bold** text', 'a word')
+  equal(taken('bold', 'bold'), 'Some | text', 'a bold word, erased')
+  equal(taken('bold', 'bold', false), 'Some **|** text', 'a bold word, typed over')
+  equal(taken('Title', 'Title'), ['whole', '# Title'], 'a heading, erased')
+  equal(taken('Title', 'Title', false), '# |', 'a heading, typed over')
+  equal(taken('Some', 'text', false), ['whole', 'Some **bold** text'], 'a paragraph, typed over')
+  equal(taken('ld', 'one'), 'Some **bo**|\n- two', 'over two blocks')
+  equal(taken('Some', 'two'), ['whole', 'Some **bold** text\n\n- one\n- two'], 'two whole blocks')
+  equal(taken('two', 'End'), '- one| here', 'an item with its mark, code and a table')
+  equal(taken(' a', ' a'), '```js\nlet|\nlet b\n```', 'in a line of code')
+  equal(taken('c', 'c'), ['cell', 'c'], 'in a cell')
+  equal([taken('one', ' a'), taken('c', 'End')].map((x) => typeof x), ['string', 'string'], 'part of code or a table with other text')
+  blocksOf(docEl)[2].classList.add('fold-hidden')
+  equal(typeof taken('Some', 'End'), 'string', 'folded text')
+  close()
+  const cut = (raw: string, before: string, drawn: string) => {
+    const at = placeIn(raw, before, drawn)
+    return at && raw.slice(at.from, at.to)
+  }
+  equal([cut('a b c', 'a ', 'b '), cut('a b c', 'a', ' b'), cut('a b c', 'a', ' '), cut('**a** b', 'a', ' ')], ['b ', ' b', ' ', null], 'spaces')
+}
+
+/** Which block typing opens, and which keys leave the page alone. */
+function typing() {
+  const { scroll, docEl, placer, close } = page()
+  placer.place(renderBlocks('```js\ncode\n```\n\nOne\n\nTwo [link](#x)\n').blocks)
+  const [code, one, two] = blocksOf(docEl)
+  let last: HTMLElement | undefined
+  let busy = false
+  let opened: (HTMLElement | string)[] = []
+  mountTyping({
+    scroll, docEl, busy: () => busy, last: () => last, isText: (blk) => blk !== code,
+    open: (blk) => { opened.push(blk) },
+    takeOut: (erase) => { opened.push(erase ? 'erase' : 'selection'); return 'Markdown' },
+    paste: (text, blk) => { opened.push(blk ?? 'selection', text) }, nowhere: () => { opened.push('nowhere') }
+  })
+  const focusOn = (on: Element): void => {
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    if (on !== document.body) (on as HTMLElement).focus()
+  }
+  const press = (on: Element, key: string, init: KeyboardEventInit = {}) => {
+    opened = []
+    focusOn(on)
+    on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+    return opened.map((x) => (typeof x === 'string' ? x : ['code', 'one', 'two'][[code, one, two].indexOf(x)]))
+  }
+  equal(press(document.body, 'a'), ['one'], 'nothing in focus: the first text')
+  equal([press(document.body, 'Delete'), press(two, 'Backspace')], [[], ['two']], 'erasing needs a block in focus')
+  last = two
+  equal(press(document.body, 'a'), ['two'], 'nothing in focus: the block left last')
+  equal(press(code, 'a'), ['code'], 'the block in focus')
+  equal([press(document.body, ' '), press(one, ' ')], [[], ['one']], 'Space')
+  equal([press(one, 'Enter'), press(one, 'a', { ctrlKey: true }), press(one, 'a', { altKey: true })], [[], [], []], 'other keys')
+  equal(press(two.querySelector('a')!, 'a'), [], 'on a link')
+  busy = true
+  equal(press(one, 'a'), [], 'while something is open')
+  busy = false
+  getSelection()!.selectAllChildren(one)
+  equal([press(one, 'a'), press(one, ' '), press(one, 'Delete')], [['selection'], [], ['erase']], 'over selected text')
+  const clip = (on: Element, name: 'cut' | 'paste') => {
+    opened = []
+    focusOn(on)
+    const data = new DataTransfer()
+    if (name === 'paste') data.setData('text/plain', 'words')
+    // As the browser sends it: to the text the selection is in.
+    ;(on.firstElementChild ?? on).dispatchEvent(new ClipboardEvent(name, { bubbles: true, cancelable: true, clipboardData: data }))
+    return [...opened.map((x) => (typeof x === 'string' ? x : 'blk')), data.getData('text/plain')]
+  }
+  equal([clip(one, 'cut'), clip(one, 'paste')], [['erase', 'Markdown'], ['selection', 'words', 'words']], 'cut and paste over selected text')
+  getSelection()!.removeAllRanges()
+  equal([clip(one, 'cut'), clip(one, 'paste')], [[''], ['blk', 'words', 'words']], 'with nothing selected')
+  last = undefined
+  equal(clip(document.body, 'paste'), ['nowhere', 'words'], 'where no cursor has been')
+  close()
+}
+
+/** Text is in the font named in Settings, else in Orca's, also when that changes, else in the system's. */
+function textFonts() {
+  const { style } = document.documentElement
+  const on: Record<string, () => void> = {}
+  Object.assign(window, { orca: { on: (name: string, run: () => void) => { on[name] = run }, settings: { onDidChange: () => {} } } })
+  const prefs: Prefs = { outline: false, vivid: true, wide: true, mode: 'dark', textFont: '', codeFont: '', fontSize: 16, textScale: 100, remoteImages: true }
+  const first = () => style.getPropertyValue('--md-text-font').split(', ').slice(0, 2)
+  const mount = () => {
+    const shell = mountShell()
+    mountAppearance({ prefs, orcaFont: '', shell, outlineShown: () => {}, remoteImagesChanged: () => {} })
+    return () => shell.bar.parentElement!.remove()
+  }
+  mount()()
+  equal(first(), ['ui-sans-serif', 'system-ui'], 'an Orca that does not tell')
+  style.setProperty('--orca-font-sans', '"Maple Mono", "Geist", sans-serif')
+  const close = mount()
+  equal(first(), ['"Maple Mono"', 'ui-sans-serif'], "Orca's font, then the system's")
+  style.setProperty('--orca-font-sans', '"Inter", "Geist", sans-serif')
+  on.theme()
+  equal(first(), ['"Inter"', 'ui-sans-serif'], 'Orca has another font now')
+  prefs.textFont = 'Mine'
+  on.theme()
+  equal(first(), ['"Mine"', '"Inter"'], 'the font named in Settings')
+  close()
+  document.documentElement.removeAttribute('style')
+  document.documentElement.className = ''
+}
+
 /** Select all takes the text of the file, not the toolbar, the outline or the heads of code blocks. */
 function selectAll() {
   const style = document.head.appendChild(document.createElement('style'))
@@ -324,5 +475,5 @@ function selectAll() {
 
 void runAll({
   'unbalanced HTML': unbalancedHtml, 'early folds': earlyFolds, 'fold all': foldAllReads, steps, 'the grip after a move': gripAfterMove, 'held block': heldBlock,
-  'find after a draw': findAfterDraw, equations, 'menu keys': menuKeys, 'table cells': tableCells, 'text size': textSize, 'select all': selectAll
+  'find after a draw': findAfterDraw, equations, 'menu keys': menuKeys, 'table cells': tableCells, 'text size': textSize, 'text fonts': textFonts, 'select all': selectAll, 'parts typing goes on in': partsWith, selections, typing
 })

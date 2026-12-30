@@ -8,12 +8,14 @@ export type LiveOptions = {
   onExit?: () => void
   onMove?: (direction: 'up' | 'down', cursor: number) => void
   onHistory?: (kind: 'undo' | 'redo') => void
+  onJoin?: (direction: 'up' | 'down') => boolean
   onBoundary?: (direction: 'up' | 'down', column: number) => void
 }
 export type LiveEditor = {
   getText(): string
   focus(): void
   setCursor(pos: number): void
+  cursor(): number
   cursorLine(): number | null
   selection(): { from: number; to: number } | null
   replace(edit: import('../format').FormatEdit): void

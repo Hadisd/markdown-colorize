@@ -1,5 +1,5 @@
-// Fonts are plugin settings (Settings → Plugins → Markdown Colorize); with no code font set there,
-// code uses the font of Orca's own editor. The toolbar buttons write the same settings.
+// Fonts are plugin settings (Settings → Plugins → Markdown Colorize); with none set there, text uses the
+// font of Orca's own text and code that of its editor. The toolbar buttons write the same settings.
 
 type Mode = 'auto' | 'dark' | 'light'
 export type Prefs = {
@@ -54,6 +54,11 @@ export const readOrcaFont = async (): Promise<string> => {
     return ''
   }
 }
+
+/** The font of Orca's own text; '' from an Orca that does not tell. Only the first of its list: the others are
+ *  what Orca falls back to, and would hide the system's font on a page that cannot have the first. */
+export const readOrcaTextFont = (): string =>
+  getComputedStyle(document.documentElement).getPropertyValue('--orca-font-sans').split(',')[0]
 
 /** "Inter" or "Inter, Helvetica" becomes a safe font-family list; anything odd is dropped. */
 export const fontStack = (input: string, fallback: string): string => {

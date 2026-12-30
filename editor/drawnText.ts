@@ -6,6 +6,9 @@ const NOT_TEXT = '.copy, .anchor, .fold, .callout-title, .fn-ref, .katex, .badge
 // Blocks whose text is not inline Markdown.
 const NOT_INLINE = '.codeblock, .table-wrap, .diagram, .math-block, .mdx-module, .mdx-jsx'
 
+/** Whether a block whose Markdown is `raw` is inline text only. */
+export const isInline = (blk: Element, raw: string): boolean => !blk.querySelector(NOT_INLINE) && !/^\s*</.test(raw)
+
 const textNodes = (root: Element): Text[] => {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (n) =>
     n.parentElement?.closest(NOT_TEXT) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)

@@ -9,7 +9,7 @@ import { deleteMarkupBackward, markdown, markdownLanguage } from '@codemirror/la
 import { indentUnit, syntaxTree } from '@codemirror/language'
 import type { FormatEdit } from '../editor/format'
 import { colorField, refreshCodeColors } from './live/colors'
-import { continueOrLeave, listIndent, pasteLink, tableTab, toggleFormat } from './live/commands'
+import { continueOrLeave, listIndent, pasteLink, pasteMarkdown, tableTab, toggleFormat } from './live/commands'
 
 export type LiveOptions = {
   doc: string
@@ -27,6 +27,8 @@ export type LiveOptions = {
   onHistory?: (kind: 'undo' | 'redo') => void
   /** Alt+up or Alt+down pressed where no line can move further in this block; `cursor` is its offset. */
   onMove?: (direction: 'up' | 'down', cursor: number) => void
+  /** Backspace pressed at the very start (up) or Delete at the very end (down); true when that was handled. */
+  onJoin?: (direction: 'up' | 'down') => boolean
   /** The cursor tried to move past the first line (up) or the last line (down), from `column`. */
   onBoundary?: (direction: 'up' | 'down', column: number) => void
 }
@@ -36,13 +38,15 @@ export type LiveEditor = {
   focus(): void
   /** Puts the cursor at a character offset. */
   setCursor(pos: number): void
+  /** The cursor, as a character offset. */
+  cursor(): number
   /** The middle of the cursor's line, in window coordinates. */
   cursorLine(): number | null
   /** The selected range, or null: nothing selected, or a line of code is being edited. */
   selection(): { from: number; to: number } | null
   /** Replaces from..to and selects selFrom..selTo of the new text. */
   replace(edit: FormatEdit): void
-  /** Puts text at the cursor, in place of what is selected. */
+  /** Puts text at the cursor, in place of what is selected, as a paste there does. */
   insert(text: string): void
   /** Takes in changes another tool made to this text: the cursor and the undo steps move with them. */
   absorb(changes: { from: number; to: number; insert: string }[]): void
@@ -122,6 +126,10 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     options.onMove?.(direction, view.state.selection.main.head)
     return options.onMove !== undefined
   }
+  const join = (direction: 'up' | 'down') => (view: EditorView): boolean => {
+    const { empty, head } = view.state.selection.main
+    return empty && head === (direction === 'up' ? 0 : view.state.doc.length) && options.onJoin?.(direction) === true
+  }
   const extensions: Extension[] = [
     history(),
     drawSelection(),
@@ -136,6 +144,8 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
       { key: 'Alt-ArrowDown', run: moveOut('down') },
       { key: 'ArrowDown', run: boundary('down') },
       { key: 'ArrowUp', run: boundary('up') },
+      { key: 'Backspace', run: join('up') },
+      { key: 'Delete', run: join('down') },
       ...(options.codeLang === undefined ? [
         { key: 'Enter', run: continueOrLeave },
         { key: 'Backspace', run: deleteMarkupBackward },
@@ -158,7 +168,13 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
       }
     }),
     EditorView.domEventHandlers({
-      paste: (event, view) => options.codeLang === undefined && pasteLink(event, view),
+      paste: (event, view) => {
+        if (options.codeLang !== undefined) return false
+        const text = (event.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n')
+        if (!pasteLink(event, view) && !pasteMarkdown(text, view)) return false
+        event.preventDefault()
+        return true
+      },
       mousedown: (event, view) => {
         if (event.button === 0 && (event.metaKey || event.ctrlKey)) {
           const url = linkAt(view, event)
@@ -179,6 +195,7 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     setCursor(pos) {
       view.dispatch({ selection: { anchor: Math.max(0, Math.min(pos, view.state.doc.length)) } })
     },
+    cursor: () => view.state.selection.main.head,
     cursorLine() {
       const at = view.coordsAtPos(view.state.selection.main.head)
       return at && (at.top + at.bottom) / 2
@@ -191,6 +208,7 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
       view.dispatch({ changes: { from, to, insert }, selection: EditorSelection.range(selFrom, selTo), userEvent: 'input' })
     },
     insert(text) {
+      if (options.codeLang === undefined && pasteMarkdown(text, view)) return
       view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.paste' })
     },
     absorb(changes) {

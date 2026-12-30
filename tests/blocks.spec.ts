@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { countBlockWords, listItemRanges, renderBlocks } from '../src/render.ts'
 import { fitsReplacement } from '../editor/blockRanges.ts'
-import { codeIndentOf } from '../editor/partialEdit.ts'
+import { codeIndentOf, textEnd } from '../editor/partialEdit.ts'
 
 const slices = (text: string, mdx = false): string[] =>
   renderBlocks(text, { mdx }).blocks.map((b) => text.slice(b.from, b.to))
@@ -544,4 +544,12 @@ test('a $$ typed far below closes the formula above it', () => {
   const html = afterEdit(page(''), page(' $$'))
   assert.ok(html.some((h) => h.includes('math-block')))
   assert.equal(html.length, 7)
+})
+
+test('typing at the end of a block stays inside what closes or underlines it', () => {
+  // `|` marks the place.
+  for (const marked of [
+    'Text|', '- a\n- b|', '> quote|', '# Title|', 'Title|\n===', 'Title|\n---', '```js\na|\n```', '```\n|\n```', '```js\n|```', '~~~\na|\n~~~',
+    '- a\n\n  ```\n  b|\n  ```', '> ```\n> a|\n> ```', '$$\nx|\n$$', '$$x|$$', 'both $$x$$|', '---\nt: 1|\n---', '```js\nnot closed|'
+  ]) assert.equal(textEnd(marked.replace('|', '')), marked.indexOf('|'), marked)
 })

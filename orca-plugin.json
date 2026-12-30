@@ -46,7 +46,7 @@
       {
         "key": "textFont",
         "title": "Text font",
-        "description": "Body text font. Empty uses the system font.",
+        "description": "Body text font. Empty uses Orca's own font.",
         "type": "string",
         "default": "",
         "maxLength": 128,

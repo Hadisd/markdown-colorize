@@ -102,6 +102,13 @@ export function codeIndentOf(code: string): string {
 
 const fence = (raw: string): RegExpExecArray | null => /^(?: {0,3})(`{3,}|~{3,})([^\n]*)\n/.exec(raw)
 
+/** The text of a block that is just fenced code, and where it starts in the block. */
+export function codeIn(block: HTMLElement, raw: string): { el: HTMLElement; from: number } | undefined {
+  const el = block.querySelector<HTMLElement>(':scope > .codeblock > pre > code')
+  const from = fence(raw)?.[0].length
+  return el && from !== undefined && raw.startsWith(el.textContent ?? '', from) ? { el, from } : undefined
+}
+
 /** Find DOM bounds for a line without rebuilding the highlighting on either side. */
 function codeRange(code: HTMLElement, from: number, to: number): Range {
   const range = document.createRange()
@@ -178,7 +185,7 @@ function codePart(block: HTMLElement, raw: string, hit: PartHit): EditPart | und
   const pre = block.querySelector<HTMLElement>(':scope > .codeblock > pre')
   const code = pre?.querySelector<HTMLElement>(':scope > code')
   const open = fence(raw)
-  if (!pre || !code || !open) return
+  if (!pre || !code || !open || linelessAt(raw) !== undefined) return
   const start = open[0].length
   const text = code.textContent ?? ''
   if (!raw.startsWith(text, start)) return
@@ -280,6 +287,42 @@ export function partAtPoint(block: HTMLElement, target: HTMLElement, raw: string
     return codeHit(block, target, raw, x, y) ?? listHit(block, target, raw, x, y)
   } catch {
     return undefined // Fall back to the whole block if a smaller part cannot be located.
+  }
+}
+
+/** Where the first line of an empty code block goes, when its fences are on lines one after the other. */
+export const linelessAt = (raw: string): number | undefined => /^ {0,3}(`{3,}|~{3,}).*\n(?=[ \t]*\1[`~]*$)/.exec(raw)?.[0].length
+
+/** Where text goes on at the end of a block: before a last line that closes or underlines it. */
+export const textEnd = (raw: string): number =>
+  linelessAt(raw) ?? (/\n[ \t>]*(?:`{3,}|~{3,}|\$\$|=+|-{2,})[ \t]*$/.exec(raw) ?? /(?<=^\$\$[^$]+)\$\$$/.exec(raw))?.index ?? raw.length
+
+function itemWith(list: Element, raw: string, at: number, parents: ListParent[] = []): PartHit | undefined {
+  const ranges = listItemRanges(raw, parents)
+  if (ranges.length !== list.children.length) return
+  const index = ranges.findIndex(({ from, to }) => at >= from && at <= to)
+  const item = list.children[index]
+  if (!(item instanceof HTMLElement)) return
+  for (const [i, nested] of lists(item).entries()) {
+    const hit = itemWith(nested, raw, at, [...parents, { item: index, list: i }])
+    if (hit) return hit
+  }
+  if (ranges.length === 1 && parents.length === 0) return // as for a click: the whole list
+  const { from, to } = ranges[index]
+  return { kind: 'list', item, from, length: to - from, cursor: at - from }
+}
+
+/** The line of code or list item that has offset `at` of the block, when it can be edited on its own. */
+export function partWith(block: HTMLElement, raw: string, at: number): PartHit | undefined {
+  const line = raw.lastIndexOf('\n', at - 1) + 1
+  const code: PartHit = { kind: 'code', from: line, cursor: at - line }
+  if (partAtSource(block, raw, code)) return code
+  const list = block.firstElementChild
+  if (!list?.matches('ul, ol') || block.childElementCount !== 1) return
+  try {
+    return itemWith(list, raw, at)
+  } catch {
+    return undefined
   }
 }
 

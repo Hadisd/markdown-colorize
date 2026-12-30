@@ -189,6 +189,8 @@ export function mountFind(parts: {
   }
 
   const shut = (): void => {
+    // The keyboard goes on from the match, not from the top of the page.
+    matches[index]?.startContainer.parentElement?.closest<HTMLElement>('.blk')?.focus({ preventScroll: true })
     row.hidden = true
     changes.disconnect()
     read = new WeakMap()

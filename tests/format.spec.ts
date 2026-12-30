@@ -1,7 +1,7 @@
 // Inline formats put on and taken off a selection. Run with `npm test`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatRange, formatsAt, sourceRange, type Format } from '../editor/format.ts'
+import { cutText, formatRange, formatsAt, joined, onlyText, sourceRange, type Format } from '../editor/format.ts'
 import { renderBlocks } from '../src/render.ts'
 
 /** «» marks the selection, before and after. */
@@ -101,4 +101,59 @@ test('what it writes is what the page draws', () => {
       assert.equal(new RegExp(`<${tag[kind]}[^>]*>[^]*words[^]*</${tag[kind]}>`).test(html), !has, `${kind}: ${text}`)
     }
   }
+})
+
+test('taking text out keeps the formats around it whole', () => {
+  // « and » in the first text mark what is taken out, | in the second where the cursor is.
+  const cut = (marked: string, tidy = true): string => {
+    const from = marked.indexOf('«')
+    const { text, at } = cutText(marked.replace(/[«»]/g, ''), from, marked.indexOf('»') - 1, tidy)
+    return `${text.slice(0, at)}|${text.slice(at)}`
+  }
+  for (const [before, after] of [
+    ['a «b» c', 'a | c'],
+    ['a **«bold»** c', 'a | c'],
+    ['a ***«both»*** c', 'a | c'],
+    ['a **bo«ld** c» d', 'a **bo**| d'],
+    ['a «b **bo»ld** c', 'a |**ld** c'],
+    ['*a«b* c *d»e*', '*a|e*'],
+    ['**a«b** c *d»e*', '**a**|*e*'],
+    ['x [li«nk](u.md) y» z', 'x [li](u.md)| z'],
+    ['**a**« x »**b**', '**a|b**'],
+    ['[a«b](u) c [d»e](u)', '[a|e](u)'],
+    ['[a«b](u) c [d»e](v)', '[a](u)|[e](v)'],
+    ['x «y [li»nk](u.md) z', 'x |[nk](u.md) z'],
+    ['x [«link»](u(1).md) z', 'x | z'],
+    ['`a«b` c» d', '`a`| d'],
+    ['~~a«b~~ ==c»d==', '~~a~~|==d=='],
+    ['x **«one »two** y', 'x **|two** y'],
+    ['x **one« two»** y', 'x **one|** y'],
+    ['x **one «two»** y', 'x **one|** y'],
+    ['x**«one» two** y', 'x **|two** y'],
+    ['a\\«*»b', 'a|b'],
+    ['a «&»amp; b', 'a | b'],
+    ['no * mark «here» * or', 'no * mark | * or']
+  ]) assert.equal(cut(before), after, before)
+  assert.equal(cut('a **«bold»** c', false), 'a **|** c')
+  assert.equal(cut('a« **bold»** c', false), 'a| c')
+  assert.equal(cut('a **«bold** c»', false), 'a |')
+  assert.equal(cut('a **«one »two** c', false), 'a **|two** c')
+})
+
+test('a part of the text has whole formats of its own', () => {
+  const only = (marked: string): string => {
+    const from = marked.indexOf('«')
+    return onlyText(marked.replace(/[«»]/g, ''), from, marked.indexOf('»') - 1)
+  }
+  for (const [marked, part] of [
+    ['a «b» c', 'b'], ['a **«bold»** c', '**bold**'], ['a **bo«ld»** c', 'ld'], ['a ***«both»*** c', '***both***'], ['x [«link»](u.md) y', '[link](u.md)'],
+    ['a **bo«ld** c» d', '**ld** c'], ['x «y [li»nk](u.md) z', 'y [li](u.md)'], ['«a **b** c» d', 'a **b** c'], ['**a« *b»c* d**', ' *b*']
+  ]) assert.equal(only(marked), part, marked)
+})
+
+test('two formats of a kind that meet become one', () => {
+  for (const [a, b, both] of [
+    ['x **a**', '**b** y', 'x **a|b** y'], ['***a***', '***b***', '***a|b***'], ['`a`', '`b`', '`a|b`'], ['[a](u)', '[b](u)', '[a|b](u)'],
+    ['[a](u)', '[b](v)', '[a](u)|[b](v)'], ['**a**', '*b*', '**a**|*b*'], ['**a**', ' **b**', '**a**| **b**'], ['a', '**b**', 'a|**b**']
+  ]) assert.equal(joined(a, b).join('|'), both)
 })

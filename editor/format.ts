@@ -11,7 +11,7 @@ type Span = { kind: Format; open: Marker; close: Marker }
 const MARK: Record<Exclude<Format, 'link'>, string> = { bold: '**', italic: '*', strike: '~~', mark: '==', code: '`' }
 const FILL = '\uFFFC' // stands for text that holds no markers, but is not a space either
 // What starts a line before its text: quote marks, then a heading or list mark, then a task box.
-const LINE_START = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?/
+export const LINE_START = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?/
 const LINK = /(!?)\[((?:[^[\]\n]|\[[^\]\n]*\])*)\](\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)|\[[^\]\n]*\])/g
 const MATH = /\$\$[^\n]+?\$\$|\$(?!\s)(?:\\.|[^\\$\n])+?(?<!\s)\$(?!\d)/g
 
@@ -153,6 +153,88 @@ export function formatRange(text: string, from: number, to: number, kind: Format
   }
   const cuts = inner.filter((s) => s.kind === kind).flatMap((s) => [s.open, s.close])
   return rewrite(a, b, cuts, [a, b], MARK[kind], MARK[kind])
+}
+
+export const hasFormat = (text: string): boolean => spansOf(text).length > 0
+
+/** `a` and `b` as they are to follow each other: two formats of a kind that meet there become one. **a** and **b**
+ *  are **ab**: with their marks side by side neither would be read as a format. */
+export function joined(a: string, b: string): [string, string] {
+  for (;;) {
+    const opens = spansOf(b).filter((s) => s.open[0] === 0)
+    const closes = spansOf(a).filter((s) => s.close[1] === a.length)
+    const pair = closes.flatMap((c) => opens.filter((o) => o.kind === c.kind &&
+      a.slice(...c.close) === (c.kind === 'link' ? b.slice(...o.close) : b.slice(...o.open))).map((o) => [c, o]))[0]
+    if (!pair) return [a, b]
+    a = a.slice(0, pair[0].close[0])
+    b = b.slice(pair[1].open[1])
+  }
+}
+
+/** What starts a block of its own when a pasted text begins with it. */
+export const BLOCK_START = /^ {0,3}(#{1,6} |[-*+] |\d{1,9}[.)] |>|`{3}|~{3}|\||\$\$|!\[)/
+
+/**
+ * `source` without the text from..to; `at` is where that was. A format it cuts through keeps what is left of its
+ * text: half of a bold word is still bold. With `tidy`, for when nothing takes its place, a format left without
+ * text goes, and so do spaces left at its edge, where it would no longer be read as one.
+ */
+export function cutText(source: string, from: number, to: number, tidy: boolean): { text: string; at: number } {
+  if (/(?<!\\)(?:\\\\)*\\$/.test(source.slice(0, from)) && /[^\w\s]/.test(source[from])) from-- // \* is one character
+  if (source[to - 1] === '&') to += /^#?\w+;/.exec(source.slice(to))?.[0].length ?? 0 // and so is &amp;
+  const spans = spansOf(source)
+  const stays = new Array<boolean>(source.length).fill(true).fill(false, from, to)
+  const set = ([a, b]: Marker, on: boolean): void => { stays.fill(on, a, b) }
+  const isCut = ([a, b]: Marker): boolean => a >= from && b <= to
+  const closing = spans.filter((s) => isCut(s.close) && !isCut(s.open) && s.open[1] < from)
+  const opening = spans.filter((s) => isCut(s.open) && !isCut(s.close) && s.close[0] > to)
+  // Cut together with something beside it, a format is gone when all of its text is.
+  for (const s of spans) if (isCut(s.close) !== isCut(s.open) && !closing.includes(s) && !opening.includes(s)) set(isCut(s.close) ? s.open : s.close, false)
+  for (const s of closing) set(s.close, true)
+  for (const s of opening) set(s.open, true)
+  const spaceBefore = new Set<number>()
+  if (tidy) {
+    const inner = [...spans].sort((a, b) => a.close[0] - a.open[1] - (b.close[0] - b.open[1]))
+    for (const { kind, open, close } of inner) {
+      if (!stays[open[0]] || !stays[close[0]] || close[0] < from || open[1] > to) continue
+      const left: number[] = []
+      for (let i = open[1]; i < close[0]; i++) if (stays[i]) left.push(i)
+      if (left.every((i) => /\s/.test(source[i]))) {
+        set(open, false)
+        set(close, false)
+      } else if (kind !== 'code' && kind !== 'link') {
+        const letters = left.filter((i) => /\S/.test(source[i]))
+        for (const i of left) {
+          if (i > letters[0] && i < letters[letters.length - 1] || !/\s/.test(source[i])) continue
+          stays[i] = false
+          spaceBefore.add(i < letters[0] ? open[0] : close[1])
+        }
+      }
+    }
+  }
+  const split = Math.max(from, ...closing.map((s) => s.close[1])) // the marks that stay for the text above
+  let text = ''
+  let at = 0
+  let end = 0
+  for (let i = 0; i <= source.length; i++) {
+    if (i === from) at = text.length
+    if (i === split) end = text.length
+    if (spaceBefore.has(i) && /\S$/.test(text) && /\S/.test(source[i] ?? ' ')) text += ' '
+    if (i < source.length && stays[i]) text += source[i]
+  }
+  const [head, tail] = joined(text.slice(0, end), text.slice(end))
+  return { text: head + tail, at: tidy ? head.length : Math.min(at, head.length) }
+}
+
+/** Only from..to of `source`, with the marks of a format it is all of, and with those it cuts through made whole. */
+export function onlyText(source: string, from: number, to: number): string {
+  const spans = spansOf(source)
+  for (let all; (all = spans.find((s) => s.open[1] === from && s.close[0] === to));) [from, to] = [all.open[0], all.close[1]]
+  // What is all in one format is taken from in there, without its marks.
+  const around = spans.find((s) => s.open[1] <= from && to <= s.close[0])
+  if (around) return onlyText(source.slice(around.open[1], around.close[0]), from - around.open[1], to - around.open[1])
+  const cutsThrough = spans.some(({ open, close }) => open[0] < from !== close[1] > to && open[0] < to && close[1] > from)
+  return cutsThrough ? cutText(cutText(source, to, source.length, true).text, 0, from, true).text : source.slice(from, to)
 }
 
 /**

@@ -5,7 +5,7 @@ import { indentLess, indentMore } from '@codemirror/commands'
 import { insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown'
 import { syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
-import { formatRange } from '../../editor/format'
+import { BLOCK_START, formatRange, joined } from '../../editor/format'
 
 /** Ctrl/Cmd+B and +I: puts the format on the selection or takes it off, as the format bar does. With
  *  nothing selected, types the marks around the cursor, or removes them when nothing is between them. */
@@ -149,4 +149,24 @@ export const pasteLink = (event: ClipboardEvent, view: EditorView): boolean => {
   const insert = `[${label}](${pasted})`
   view.dispatch({ changes: { from: range.from, to: range.to, insert }, selection: { anchor: range.from + insert.length } })
   return true
+}
+
+/** Puts pasted Markdown at the cursor: blocks after a text go on lines of their own, an item right under an item,
+ *  and a format that meets one of its kind goes on in it. False when the text can go in just as it is. */
+export const pasteMarkdown = (text: string, view: EditorView): boolean => {
+  const { doc, selection: { main: { empty, from, to } } } = view.state
+  const put = (start: number, end: number, insert: string): true => {
+    view.dispatch({ changes: { from: start, to: end, insert }, selection: { anchor: start + insert.length }, scrollIntoView: true, userEvent: 'input.paste' })
+    return true
+  }
+  const line = doc.lineAt(from)
+  const mark = BLOCK_START.exec(text)?.[1]
+  if (mark && empty && from === line.to && line.text.trim() !== '') {
+    const above = BLOCK_START.exec(line.text.trimStart())?.[1]
+    const isMore = /^[-*+\d>|]/.test(mark) && above?.replace(/\d+/, '1') === mark.replace(/\d+/, '1')
+    return put(from, to, (isMore ? '\n' : '\n\n') + text.trimEnd())
+  }
+  const [before, start] = joined(doc.sliceString(0, from), text)
+  const [insert, after] = joined(start, doc.sliceString(to))
+  return insert !== text && put(before.length, doc.length - after.length, insert)
 }

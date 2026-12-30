@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { EditorState } from '@codemirror/state'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { buildDecorations, colorField, htmlToRanges, refreshCodeColors } from '../src/live/colors.ts'
-import { continueOrLeave, tableCells } from '../src/live/commands.ts'
+import { continueOrLeave, pasteMarkdown, tableCells } from '../src/live/commands.ts'
 
 const options = {
   highlight: (code: string, lang: string) =>
@@ -164,4 +164,24 @@ test('Enter continues a list, and on an empty item ends it', () => {
   assert.equal(enter('- a\n  - b\n  - '), '- a\n  - b\n- |') // out one level first
   assert.equal(enter('> - a\n> - '), '> - a\n>\n> |')
   assert.equal(enter('- a\n\n- '), '- a\n\n|')
+})
+
+test('pasted Markdown fits in with the text around it', () => {
+  /** `text` pasted at | in `open`; null when it goes in as it is. */
+  const paste = (open: string, text: string): string | null => {
+    const at = open.indexOf('|')
+    let state = EditorState.create({ doc: open.replace('|', ''), selection: { anchor: at } })
+    const view = { get state() { return state }, dispatch: (spec: Parameters<EditorState['update']>[0]) => { state = state.update(spec).state } }
+    if (!pasteMarkdown(text, view as never)) return null
+    const { head } = state.selection.main
+    return `${state.sliceDoc(0, head)}|${state.sliceDoc(head)}`
+  }
+  assert.equal(paste('- a|\n- c', '- b\n'), '- a\n- b|\n- c', 'an item under an item')
+  assert.equal(paste('  1. a|', '7. b'), '  1. a\n7. b|', 'a numbered one')
+  assert.equal(paste('Text|', '- b'), 'Text\n\n- b|', 'a list after a text')
+  assert.equal(paste('- a|', '## H'), '- a\n\n## H|', 'a heading after a list')
+  assert.equal(paste('## A|', '## B'), '## A\n\n## B|', 'a heading after a heading')
+  assert.equal(paste('x **a**|', '**b** y'), 'x **ab** y|', 'bold after bold')
+  assert.equal(paste('|`b`', '`a`'), '`a|b`', 'code before code')
+  for (const [open, text] of [['Te|xt', '- b'], ['|', '- b'], ['Text|', 'words'], ['Text|', '#1 -x'], ['**a**|', ' **b**']]) assert.equal(paste(open, text), null, `${open} + ${text}`)
 })

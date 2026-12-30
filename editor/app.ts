@@ -12,6 +12,8 @@ import { el } from './dom'
 import { mountFind } from './find'
 import { mountFolding } from './fold'
 import { mountFoldAll } from './foldAll'
+import { isInline, selectDrawn } from './drawnText'
+import { BLOCK_START, cutText, formatRange, hasFormat, onlyText } from './format'
 import { formatTarget } from './formatTarget'
 import { FRONT_MATTER } from './frontMatter'
 import { mountHistoryButtons } from './historyButtons'
@@ -24,11 +26,12 @@ import { mountBlockMoving, moveRange, standsAlone } from './moveBlock'
 import { mountOutlineTree } from './outlineTree'
 import { aroundOpenText, moveOpenText } from './outsideEdit'
 import { mountPage } from './page'
-import { caretAtPoint, partAtPoint, partAtSource, sourceOffsetAt, type PartHit } from './partialEdit'
+import { caretAtPoint, codeIn, linelessAt, partAtPoint, partAtSource, partWith, sourceOffsetAt, textEnd, type PartHit } from './partialEdit'
 import { readOrcaFont, readPrefs } from './prefs'
 import { trackPress } from './press'
 import { trackHeading } from './readingHeading'
 import { documentIdentity, trackReadingPosition } from './readingPosition'
+import { placeIn, selectedText, type Change } from './selectedText'
 import { mountSelectionBar } from './selectionBar'
 import { createSender } from './sender'
 import { mountShell } from './shell'
@@ -36,6 +39,7 @@ import { CSS } from './styles'
 import { changesBetween, lineEnding, start, type Edit } from './sync'
 import { mountTableEditing } from './tableEdit'
 import { taskMarks, toggleTask } from './tasks'
+import { mountTyping } from './typing'
 
 /** A footnote mark, [^1]: its number depends on the whole page. */
 const NOTE_MARK = /\[\^[^\]\s]+\]/
@@ -152,10 +156,11 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     restore?: () => void
     stop: AbortController
     /** A new block, not in the file until something is typed in it; `prefix` and `suffix` are the
-     *  blank lines that then set it off, and `template` is what it was opened with. */
+     *  blank lines that then set it off. */
     isNew: boolean
     prefix: string
     suffix: string
+    /** Text put in the editor when it was opened; it is not in the file until more is typed. */
     template: string
     /** The file before and after the text in the editor. */
     pre: string
@@ -163,6 +168,9 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     words: (block: string) => number
   }
   let editing: Editing | null = null
+  /** Where the cursor was when something was left, in the file as it was then: typing goes on there. `near` is
+   *  the end of the text before it, as a block does not hold the spaces after it. */
+  let left: { text: string; at: number; near: number; cell?: number } | null = null
   const history = new PageHistory()
   let sessionBefore = current
   const buttons = mountHistoryButtons({ bar, before: themeBtn, hidden: !canEdit, step: (kind) => stepHistory(kind) })
@@ -233,6 +241,9 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     const changed = sessionBefore !== current // else only looked at: nothing else on the page moved
     const text = editing.isNew && !changed ? '' : current.slice(from, to + delta)
     const above = previousBlock(box)
+    const before = editor.getText().slice(0, editor.cursor())
+    const near = editFrom + before.trimEnd().length
+    if (text !== '') left = { text: current, at: editFrom + before.length, near }
     editing = null
     stop.abort() // the block's focusout listener
     editor.destroy()
@@ -263,7 +274,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
         clearTimeout(redrawTimer)
         draw()
         if (wasFolded) folds.fold(blockAt(editFrom))
-        if (focusResult) blockAt(editFrom, true)?.focus()
+        if (focusResult) (blockAt(near, true) ?? blockAt(editFrom, true))?.focus()
         notifyIdle()
         return
       }
@@ -285,7 +296,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     page.partsDrawn()
     if (focusResult) {
       // A new block left empty is gone: the one above it.
-      ;(text === '' ? above : blockAt(from))?.focus() // Esc keeps you in the keyboard flow
+      ;(text === '' ? above : blockAt(near, true) ?? blockAt(from))?.focus() // Esc keeps you in the keyboard flow
     }
     // Redraw the whole page once typing has stopped. The need is remembered, so moving on to another
     // block (which cancels the timer) does not lose it: the next block to close schedules it again.
@@ -370,7 +381,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
         if (!editing) return
         // The same goes for one that still has only what the + menu put there.
         const { pre, post } = editing
-        const unused = editing.isNew && (text.trim() === '' || text === editing.template)
+        const unused = editing.isNew && text.trim() === '' || editing.template !== '' && text === editing.template
         current = unused ? sessionBefore : pre + text + post
         if (unused) save()
         else saveBlock(pre, text, post)
@@ -391,6 +402,10 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
         const placed = moving.step(editing.el, direction)
         const blk = placed ?? (editing ? null : blockAt(from))
         if (blk) startEdit(blk, { at: spanOf(blk).from + cursor }) // still editing it, in its new place
+      },
+      onJoin: (direction) => {
+        joinTo(direction, part !== undefined && hit?.kind === 'code')
+        return true
       },
       onBoundary: !part
         ? (direction) => {
@@ -421,10 +436,12 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
         })
       }
     }, { signal: stop.signal })
+    const line = existing && !part && typeof location !== 'string' ? linelessAt(raw) : undefined
+    if (line !== undefined) initial = { text: raw.slice(0, line) + '\n' + raw.slice(line), cursor: line } // a line to type in
     if (initial && initial.text !== '') {
       editing.template = initial.text
       const pos = initial.cursor ?? initial.text.length
-      editor.replace({ from: 0, to: 0, insert: initial.text, selFrom: pos, selTo: pos })
+      editor.replace({ from: 0, to: raw.length, insert: initial.text, selFrom: pos, selTo: pos })
     } else {
       editor.setCursor(cursor)
     }
@@ -613,6 +630,10 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
       }
     },
     editMarkdown: (blk) => startEdit(blk, 'start'),
+    left: (blk, cell) => {
+      const { from } = spanOf(blk)
+      left = { text: current, at: from, near: from, cell }
+    },
     undoPage: () => stepHistory('undo')
   })
 
@@ -678,6 +699,16 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     editing?.el === blk
       ? { from: editing.from, to: editing.to + editing.editor.getText().length - editing.originalLength }
       : tables.sourceRange(blk)
+  /** Puts `text` in blocks of its own at `at`, as one undo step, and gives the first one. */
+  const addMarkdown = (at: number, text: string): HTMLElement | undefined => {
+    clearTimeout(redrawTimer)
+    const { prefix, suffix } = gapsAt(current, at)
+    change(current.slice(0, at) + prefix + text + suffix + current.slice(at))
+    draw()
+    const blk = blockAt(at + prefix.length)
+    folds.reveal(blk)
+    return blk
+  }
   const REFUSED = 'Not moved: the Markdown would read differently there'
   // ---- adding one with the + beside the grip (see addBlock.ts)
   const adding = mountBlockAdding({
@@ -694,13 +725,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
         startEdit(null, 'end', at, kind.text === '' ? undefined : { text: kind.text, cursor: kind.cursor })
         return
       }
-      const { prefix, suffix } = gapsAt(current, at)
-      const next = current.slice(0, at) + prefix + kind.text + suffix + current.slice(at)
-      clearTimeout(redrawTimer)
-      change(next)
-      draw()
-      const blk = blockAt(at + prefix.length)
-      folds.reveal(blk)
+      const blk = addMarkdown(at, kind.text)
       const cell = blk?.querySelector<HTMLElement>('th')
       if (cell && tables.start(cell)) changedInPlace(blk)
       scrollTo(blk)
@@ -764,11 +789,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     clearTimeout(redrawTimer)
     if (pageStale) draw()
     const at = current.slice(0, next?.isConnected ? spanOf(next).from : Math.min(was, current.length)).trimEnd().length
-    const { prefix, suffix } = gapsAt(current, at)
-    change(current.slice(0, at) + prefix + images.join('\n\n') + suffix + current.slice(at))
-    draw()
-    const blk = blockAt(at + prefix.length)
-    folds.reveal(blk)
+    const blk = addMarkdown(at, images.join('\n\n'))
     blk?.focus({ preventScroll: true })
     scrollTo(blk)
   }
@@ -809,23 +830,186 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   })
 
   // ---- the format bar above selected text (see selectionBar.ts)
-  mountSelectionBar({
-    scroll,
-    target: () => canEdit ? formatTarget({
-      editing,
-      cell: tables.cell(),
-      text: current,
-      replaceIn: (blk, edit) => {
-        startEdit(blk, 'start')
-        editing?.editor.replace(edit)
-      },
-      write: (next, at) => {
-        change(next)
-        draw()
-        return blockAt(at)
+  const toFormat = () => canEdit ? formatTarget({
+    editing,
+    cell: tables.cell(),
+    text: current,
+    replaceIn: (blk, edit) => {
+      startEdit(blk, 'start')
+      editing?.editor.replace(edit)
+    },
+    write: (next, at) => {
+      change(next)
+      draw()
+      return blockAt(at)
+    }
+  }) : null
+  mountSelectionBar({ scroll, target: toFormat })
+
+  // ---- typing and erasing with nothing open (see typing.ts)
+  const markdownOf = (blk: HTMLElement): string => current.slice(spanOf(blk).from, spanOf(blk).to)
+  /** Where `blk` was left, if it was the last one and the file is still the same. */
+  const leftIn = (blk: HTMLElement) => {
+    const { from, to } = spanOf(blk)
+    return left?.text === current && left.near >= from && left.near <= to ? left : null
+  }
+  /** Opens `blk` where it was left, else at the end of its text, or its `start`: the cell, line of code or item there. */
+  const openToType = (blk: HTMLElement, start = false): void => {
+    const { from, to } = spanOf(blk)
+    const here = leftIn(blk)
+    const cells = blk.querySelectorAll<HTMLElement>('td, th')
+    const cell = cells[here?.cell ?? -1] ?? cells[start ? 0 : cells.length - 1]
+    if (cell && tables.start(cell)) {
+      changedInPlace(blk)
+      return
+    }
+    const raw = markdownOf(blk)
+    let at = here && here.cell === undefined ? here.at - from : start ? codeIn(blk, raw)?.from ?? 0 : textEnd(raw)
+    if (at > raw.length) {
+      if (/^ +$/.test(current.slice(to, from + at))) setSpan(blk, from, from + at) // the spaces typed last
+      else at = raw.length
+    }
+    const part = partWith(blk, raw, at)
+    startEdit(blk, { at: from + at, part: part && { ...part, from: from + part.from } })
+  }
+  /** Takes the selected text out of the file as one undo step, and opens what is there now. */
+  const takeOut = (what: Change): void => {
+    clearTimeout(redrawTimer)
+    let head = current.slice(0, what.from)
+    let tail = current.slice(what.to)
+    if (!what.blocks) {
+      head += what.text.slice(0, what.at)
+      tail = what.text.slice(what.at) + tail
+    } else {
+      head = head.trimEnd()
+      tail = tail.replace(/^(?:[ \t]*\n)+/, '')
+      if (tail.trim() === '') tail = head !== '' && current.endsWith('\n') ? '\n' : ''
+      else if (head !== '') tail = '\n\n' + tail
+    }
+    change(head + tail)
+    draw()
+    if (what.blocks) startEdit(docEl.querySelector<HTMLElement>('.blk-empty'), 'end', head.length) // a new one, in their place
+    else {
+      const near = head.length - / *$/.exec(head)![0].length
+      left = { text: current, at: head.length, near }
+      const blk = blockAt(near, true)
+      if (blk) openToType(blk)
+      else startEdit(null, 'end', near) // nothing is left of the block
+    }
+    const box = editing?.el
+    if (box) jump(box, () => {
+      const line = editing?.editor.cursorLine() ?? null
+      const view = scroll.getBoundingClientRect()
+      if (line !== null && (line < view.top || line > view.bottom)) scroll.scrollTop += line - (view.top + view.bottom) / 2
+    })
+  }
+  /** Backspace at the start of what is open, or Delete at its end: joins it to the line or the block there. Where
+   *  the two cannot be one, the cursor goes there. */
+  const joinTo = (direction: 'up' | 'down', inCode: boolean): void => {
+    if (!editing) return
+    const { from: blockFrom, to: blockTo, editFrom: start, editor, originalLength, isNew, prefix } = editing
+    const up = direction === 'up'
+    const text = editor.getText()
+    const end = start + text.length
+    if (inCode) {
+      const last = current.lastIndexOf('\n', blockTo + text.length - originalLength - 1) // before the closing fence
+      if (up ? start <= current.indexOf('\n', blockFrom) + 1 : end >= last) return
+      endEdit()
+      takeOut({ from: up ? start - 1 : end, to: up ? start : end + 1, text: '', at: 0 })
+      return
+    }
+    const unused = isNew && current === sessionBefore // nothing of it is in the file
+    const at = unused ? start - prefix.length : start
+    const from = up ? current.slice(0, at).trimEnd().length : unused ? at : end
+    const to = up ? at : from + /^\s*/.exec(current.slice(from))![0].length
+    if (up ? from === 0 : to === current.length) return
+    endEdit()
+    const above = blockAt(from, true)
+    const below = blockAt(to)
+    const rule = up ? above : below
+    if (text.trim() !== '' && above && below) {
+      if (rule?.firstElementChild?.tagName === 'HR') {
+        const { from: ruleFrom, to: ruleTo } = spanOf(rule)
+        takeOut({ from: up ? ruleFrom : from, to: up ? to : ruleTo, text: '', at: 0 })
+        return
       }
-    }) : null
-  })
+      const raw = current.slice(spanOf(above).from, from)
+      const canJoin = (blk: HTMLElement): boolean => isInline(blk, markdownOf(blk)) && !blk.classList.contains('fold-hidden')
+      if (canJoin(above) && canJoin(below) && textEnd(raw) === raw.length) {
+        takeOut({ from, to, text: '', at: 0 })
+        return
+      }
+    }
+    const near = up ? (below ? shownBeside(below, 'up') : above) : (above ? shownBeside(above, 'down') : below)
+    if (near) openToType(near, !up)
+  }
+  /** Whether pasted text is blocks of its own, not words for the text that is there. */
+  const isBlocks = (text: string): boolean =>
+    /\S[^\S\n]*\n\s*\S/.test(text) || BLOCK_START.test(text)
+  const typing: Parameters<typeof mountTyping>[0] = {
+    scroll,
+    docEl,
+    isText: (blk) => blk.matches(':has(> :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote))') &&
+      !/^\s*(?:<|\[?!\[)/.test(markdownOf(blk)),
+    busy: () => !canEdit || editing !== null || tables.busy(),
+    last: () => left?.text === current ? blockAt(left.near, true) : undefined,
+    open: (blk, erase) => {
+      if (blk.firstElementChild?.tagName !== 'HR') openToType(blk)
+      else if (erase) takeOut({ ...spanOf(blk), blocks: true })
+      else startEdit(null, 'end', spanOf(blk).to) // a line holds no text: under it
+    },
+    takeOut: (erase) => {
+      const found = selectedText(docEl, getSelection()!.getRangeAt(0), current, erase)
+      if (typeof found === 'string') say(found)
+      if (!found || typeof found === 'string') return null
+      if ('cell' in found) {
+        const blk = found.cell.closest('.blk')
+        const open = tables.start(found.cell) ? tables.cell() : null
+        if (!open) return null
+        changedInPlace(blk)
+        const raw = open.textContent ?? ''
+        const place = placeIn(raw, found.before, found.drawn)
+        if (!place) return null
+        const { text, at } = cutText(raw, place.from, place.to, erase)
+        selectDrawn(open, 0, raw.length)
+        document.execCommand(text === '' ? 'delete' : 'insertText', false, text) // typed, so the browser's undo knows it
+        selectDrawn(open, at, at)
+        return onlyText(raw, place.from, place.to)
+      }
+      takeOut(found.change)
+      return found.taken
+    },
+    paste: (pasted, blk) => {
+      let text = norm(pasted)
+      if (!blk) {
+        // A web address over some words makes a link of them, as it does in an open block.
+        const target = /^https?:\/\/\S+$/.test(text.trim()) ? toFormat() : null
+        const link = target && formatRange(target.text, target.from, target.to, 'link')
+        if (target && link?.insert.endsWith(']()')) target.apply(link, 'link')
+        else if (typing.takeOut(hasFormat(text)) === null) return // plain text takes the format of what it replaces
+      } else {
+        const { from, to } = spanOf(blk)
+        const raw = markdownOf(blk)
+        const here = leftIn(blk)
+        const isInside = here !== null && (here.cell !== undefined || codeIn(blk, raw) !== undefined || here.at < from + textEnd(raw))
+        if (raw !== '' && isBlocks(text) && !isInside) {
+          text = text.replace(/^(?:[ \t]*\n)+|\s+$/g, '')
+          const end = current.slice(0, to).trimEnd().length + gapsAt(current, to).prefix.length + text.length
+          addMarkdown(to, text)
+          left = { text: current, at: end, near: end }
+          const last = blockAt(end, true)
+          last?.focus({ preventScroll: true })
+          scrollTo(last)
+          return
+        }
+        typing.open(blk, false)
+      }
+      if (tables.cell()) document.execCommand('insertText', false, text)
+      else editing?.editor.insert(text)
+    },
+    nowhere: () => say('Click where the text should go, then paste')
+  }
+  mountTyping(typing)
 
   // ---- undo and redo for the whole page (a block's own editor keeps history only while it is open)
   const stepHistory = (kind: 'undo' | 'redo'): void => {
@@ -840,6 +1024,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     }
     clearTimeout(redrawTimer)
     current = result.text
+    left = { text: current, at: result.at, near: result.at }
     save()
     draw()
     const touched = blockAt(result.at, true)
@@ -912,6 +1097,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
       sessionBefore = current = next
       e.from = e.to = e.editFrom = e.pre.length
     } else {
+      if (!e.isNew && e.template !== '' && text === e.template) return false // shown, but not in the file
       const grown = text.length - e.originalLength
       const at = moveOpenText(edits, { from: e.from, to: e.to + grown }, { from: e.pre.length, to: e.pre.length + text.length })
       if (!at) return false

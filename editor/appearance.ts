@@ -2,7 +2,7 @@
 import { renderDiagrams } from './diagrams'
 import { icon } from './icon'
 import { resize } from './inView'
-import { fontOf, fontStack, readPrefs, type Prefs } from './prefs'
+import { fontOf, fontStack, readOrcaTextFont, readPrefs, type Prefs } from './prefs'
 import type { Shell } from './shell'
 import { mountTextSize } from './textSize'
 
@@ -30,6 +30,7 @@ export function mountAppearance(o: {
   let themeIcon = '' // the theme shown now
   let lastLook = ''
   let { orcaFont } = o
+  let orcaTextFont = readOrcaTextFont()
   const classObserver = new MutationObserver(() => applyPrefs())
   const applyPrefs = (): void => {
     const root = document.documentElement
@@ -51,16 +52,17 @@ export function mountAppearance(o: {
       themeBtn.setAttribute('aria-label', `Switch to the ${next} theme`)
     }
     textSize.update()
+    const textFont = fontStack(prefs.textFont, fontStack(orcaTextFont, 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'))
     for (const [el, name, value] of [
       [docEl, '--md-size', `${(prefs.fontSize * prefs.textScale) / 100}px`], // not on the root: the outline would be styled again
-      [root, '--md-text-font', fontStack(prefs.textFont, 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif')],
+      [root, '--md-text-font', textFont],
       [root, '--md-code-font', fontStack(prefs.codeFont, orcaFont || 'ui-monospace, "SF Mono", Menlo, Consolas, monospace')]
     ] as const) {
       if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value)
     }
     if (docEl.getElementsByClassName('diagram').length > 0 || lastLook === '') {
       const computed = getComputedStyle(root)
-      const look = [prefs.mode, prefs.vivid, shown, prefs.textFont, computed.backgroundColor, computed.color].join('|')
+      const look = [prefs.mode, prefs.vivid, shown, textFont, computed.backgroundColor, computed.color].join('|')
       if (look !== lastLook) {
         lastLook = look
         void renderDiagrams(docEl, true) // diagrams take their colors from the page, so they redraw with it
@@ -109,7 +111,14 @@ export function mountAppearance(o: {
   })
   applyPrefs()
   // Orca switching its theme (or rewriting <html>'s classes) must not undo "Auto", "Dark" or "Light".
-  orca.on('theme', () => applyPrefs())
+  orca.on('theme', () => {
+    applyPrefs()
+    // Orca's font comes with its colors. Read after them: the page is styled once.
+    const font = readOrcaTextFont()
+    if (font === orcaTextFont) return
+    orcaTextFont = font
+    resize(docEl, applyPrefs)
+  })
   classObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
   try {
     orca.on('editor.typography.changed', (type) => {
