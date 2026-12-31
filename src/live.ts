@@ -9,6 +9,7 @@ import { deleteMarkupBackward, markdown, markdownLanguage } from '@codemirror/la
 import { indentUnit, syntaxTree } from '@codemirror/language'
 import type { FormatEdit } from '../editor/format'
 import { colorField, refreshCodeColors } from './live/colors'
+import { listLayout } from './live/listLines'
 import { continueOrLeave, listIndent, pasteLink, pasteMarkdown, tableTab, toggleFormat } from './live/commands'
 
 /** Code is colored again once typing has stopped for this long. */
@@ -143,6 +144,7 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     EditorView.lineWrapping,
     options.codeLang === undefined ? markdown({ base: markdownLanguage, addKeymap: false }) : indentUnit.of(codeIndent),
     colorField(options),
+    options.codeLang === undefined ? Prec.lowest(listLayout) : [], // the lowest is around the colors
     Prec.highest(EditorView.domEventHandlers({ keydown: pageHistory })), // before every keymap
     keymap.of([
       { key: 'Escape', run: leave },

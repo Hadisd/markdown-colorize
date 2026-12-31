@@ -141,16 +141,17 @@ export default function listItems(test) {
     await t.click('under')
     await t.dragGrip('under', 0)
   }, '- one\n  - under\n- two\n')
-  test('drag when all of the list is open: the item is where the mouse is', FRUIT, async (t) => {
+  // The page draws the two lines of "apple" as one: what is under them moves up when the editor closes.
+  test('drag when all of the list is open: the item is where the mouse is', FRUIT.replace('- apple', '- apple\n  pie'), async (t) => {
     await t.focusBlock(1)
     await t.press('Enter')
-    for (let i = 0; i < 4; i++) await t.press('ArrowDown')
+    for (let i = 0; i < 5; i++) await t.press('ArrowDown')
     const held = await t.holdGrip('apple', -1)
     const [, top, , bottom] = await t.boxOf('cherry')
     const grip = await t.evaluate(`document.querySelector('#grip').getBoundingClientRect().y + 12`)
     if (Math.abs(grip - (top + bottom) / 2) > 2) say(`${grip - (top + bottom) / 2} px away`)
     await held.release()
-  }, 'Top\n\n- cherry\n- apple\n- banana\n  - bread\n  - butter\n\nEnd\n')
+  }, 'Top\n\n- cherry\n- apple\n  pie\n- banana\n  - bread\n  - butter\n\nEnd\n')
   test('drag in a list indented with tabs', '- one\n\t- under\n\t- last\n- two\n', async (t) => {
     await t.click('two')
     await t.dragGrip('last', -1)
@@ -231,6 +232,28 @@ export default function listItems(test) {
     await far('cherry')
   }, 'Top\n\n- banana\n  - bread\n  - butter\n- apple\n- cherry\n\nEnd\n')
 
+  for (const [what, text, words] of [
+    ['a bullet', '- one\n- two\n- end\n', ['two', 'end']],
+    ['items under it', '- one\n- two\n  - under\n    - deep\n  - more\n- end\n', ['two', 'under', 'deep', 'more', 'end']],
+    ['an item under another', '- one\n  - two\n    - deep\n- end\n', ['two', 'deep', 'end']],
+    ['tabs', '- one\n\t- two\n\t\t- deep\n- end\n', ['two', 'deep', 'end']],
+    ['numbers', '99. one\n100. two\n     - under\n101. end\n', ['two', 'under', 'end']],
+    ['tasks', '- [ ] one\n- [x] two\n  - [ ] under\n- [ ] end\n', ['two', 'under', 'end']],
+    ['blank lines', '- one\n\n- two\n\n- end\n', ['two', 'end']],
+    ['all of the list', '- two\n  - under\n\nend\n', ['two', 'under', 'end']]
+  ]) {
+    test(`a click moves no text: ${what}`, text, async (t) => {
+      const places = () => Promise.all(words.map((word) => t.boxOf(word)))
+      const before = await places()
+      await t.click('two')
+      if ((await t.opened()) === null) say('nothing is open')
+      const after = await places()
+      const far = words.filter((_, i) => Math.abs(after[i][0] - before[i][0]) > 1.5 || Math.abs(after[i][1] - before[i][1]) > 3.5)
+      if (far.length > 0) say(`moved: ${far.join(', ')}`)
+      const over = await t.evaluate(`[...document.querySelectorAll('.cm-li-mark')].filter((mark) => { const r = document.createRange(); r.selectNodeContents(mark); return r.getBoundingClientRect().right > mark.getBoundingClientRect().right + 1 }).length`)
+      if (over > 0) say(`${over} markers are over the text`)
+    }, text)
+  }
   test('+: an item under this one', FRUIT, async (t) => {
     await t.click('apple')
     await t.clickAdd()

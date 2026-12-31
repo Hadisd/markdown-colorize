@@ -72,7 +72,8 @@ body { font-family: var(--md-text-font, ui-sans-serif, system-ui, -apple-system,
 #bar, #find .count, #outline, .code-head { user-select: none; }
 #main { display: flex; flex: 1; min-height: 0; }
 #scroll { flex: 1; overflow: auto; position: relative; }
-#doc { margin: 0 auto; padding: 22px 40px 80px; box-sizing: border-box; font-size: var(--md-size, 15px); }
+#doc { margin: 0 auto; padding: 22px 40px 80px; box-sizing: border-box; font-size: var(--md-size, 15px);
+  --li-in: calc(var(--md-size, 15px) * 1.6); --task-in: calc(var(--md-size, 15px) * .47); } /* how far a list is in, and a task's text more */
 #outline { contain: layout paint; width: 230px; flex: none; overflow: auto; padding: 16px 12px 40px 6px; border-left: 1px solid var(--line);
   font-size: 12.5px; line-height: 1.45; scroll-padding-top: 44px; } /* what is scrolled to stays clear of the header */
 
@@ -181,7 +182,7 @@ a:hover { text-decoration-color: var(--blue); }
 hr { border: 0; border-top: 1px solid var(--line); margin: 1.8em 0; }
 mark { background: color-mix(in srgb, var(--yellow) 28%, transparent); color: inherit; padding: 0 3px; border-radius: 3px; }
 kbd { font-family: var(--md-code-font, ui-monospace, monospace); font-size: calc(var(--md-size, 15px) * .8); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; color: var(--cyan); }
-ul, ol { padding-left: 1.6em; }
+ul, ol { padding-left: var(--li-in, 1.6em); }
 li { margin: .25em 0; }
 li::marker { color: var(--lav); }
 ul ul li::marker { color: var(--cyan); }
@@ -396,7 +397,7 @@ li.moving { --side: -1.5em; opacity: .7; border-radius: 3px; box-shadow: 0 0 0 3
   line-height: 1.6; font-style: normal; font-weight: 400; }
 .tree-block .code-line-editor { line-height: 1.2; }
 .code-line-editor, .list-item-editor { outline: 1px solid color-mix(in srgb, var(--lav) 55%, transparent); border-radius: 4px; }
-.list-item-editor { list-style: none; }
+.list-item-editor { list-style: none; margin-left: calc(-1 * var(--li-in) - 4px); padding-left: 4px; } /* the marker goes where the bullet was */
 .codeblock:has(> .code-line-preview) > .code-head .copy { visibility: hidden; }
 .blk-empty .empty { margin-top: 8vh; }
 #doc.editable { min-height: 70vh; }
@@ -408,6 +409,12 @@ li.moving { --side: -1.5em; opacity: .7; border-radius: 3px; box-shadow: 0 0 0 3
 .cm-content { padding: 0 !important; font-family: var(--md-text-font, ui-sans-serif, system-ui, sans-serif); caret-color: var(--fg); }
 .code-line-editor .cm-content { font-family: var(--md-code-font, ui-monospace, monospace); font-size: calc(var(--md-size, 15px) * .87); }
 .cm-line { padding: 0 2px !important; }
+/* A line of a list (src/live/listLines.ts): its text starts --in from the left, on every row, and the marker ends there. */
+.cm-line.cm-li { padding: 0 0 0 var(--in) !important; text-indent: calc(-1 * var(--in)); line-height: 1.7; }
+.cm-line.cm-li-next { padding-top: .25em !important; } /* as between the items on the page */
+.cm-line.cm-codeblock.cm-li { padding: 0 14px 0 calc(var(--in) + 14px) !important; line-height: 1.6; }
+.cm-li-mark { --more: 0em; display: inline-block; box-sizing: border-box; width: calc(var(--in) + var(--more)); margin-left: calc(-1 * var(--more));
+  text-indent: 0; text-align: right; white-space: pre; }
 .cm-cursor, .cm-dropCursor { border-left: 2px solid var(--fg) !important; }
 .cm-selectionBackground { background: color-mix(in srgb, var(--lav) 28%, transparent) !important; }
 .cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--lav) 40%, transparent) !important; }
