@@ -4,11 +4,12 @@ import { ANCHOR_PREFIX, renderBlocks, type Block, type BlockRender, type RenderO
 import { blocksOf, setSpan } from './blocks'
 import { renderDiagrams } from './diagrams'
 import { el } from './dom'
+import { numberEquations } from './equations'
 import { showImages } from './images'
 import { createBlockPlacer } from './placeBlocks'
 
 const EMPTY = '<div class="part"><div class="blk blk-empty" tabindex="0"><p class="empty">This file is empty. Click to start writing.</p></div></div>'
-const NOTHING: BlockRender = { blocks: [], toc: [], words: 0, definitions: '' }
+const NOTHING: BlockRender = { blocks: [], toc: [], words: 0, definitions: '', commands: [] }
 const MESSAGE_MS = 4000
 const WORDS_PER_MINUTE = 220
 
@@ -25,8 +26,16 @@ export function mountPage(o: {
   refreshFind: () => void
 }) {
   const { mdx, scroll, docEl, info, images } = o
-  // The file's link reference definitions ([id]: url), for a block drawn again on its own.
+  // The file's link reference definitions ([id]: url) and its formulas that define commands (\newcommand), for a block
+  // drawn again on its own.
   let definitions = ''
+  let commands: BlockRender['commands'] = []
+  /** Keeps those of `page`; true when they changed. */
+  const keepDefinitions = (page: BlockRender): boolean => {
+    const changed = page.definitions !== definitions || page.commands.length !== commands.length || page.commands.some(({ tex }, i) => tex !== commands[i].tex)
+    ;({ definitions, commands } = page)
+    return changed
+  }
   // Blocks already on the page are kept by a redraw when their HTML is the same (see placeBlocks).
   const placer = createBlockPlacer(docEl)
 
@@ -83,15 +92,6 @@ export function mountPage(o: {
         mathStyleLoading = null
       })
   }
-  /** KaTeX numbers equations with CSS counters, which would start again in each part of the page (styles.ts). */
-  const numberEquations = (): void => {
-    if (!mathStyleLoading) return // no formulas
-    const count: Record<string, number> = {} // one for what is seen, one for screen readers
-    for (const mark of docEl.querySelectorAll('.eqn-num, .mml-eqn-num')) {
-      const n = `${(count[mark.className] = (count[mark.className] ?? 0) + 1)}`
-      if (mark.getAttribute('data-n') !== n) mark.setAttribute('data-n', n)
-    }
-  }
   const render = (text: string, options: RenderOptions = {}): BlockRender => {
     const drawn = renderBlocks(text, { mdx, ...options })
     if (!mathStyleLoading && !options.metaOnly && drawn.blocks.some((b) => b.html.includes('class="katex'))) {
@@ -103,7 +103,7 @@ export function mountPage(o: {
   const fillIn = (recheck = false): void => {
     void renderDiagrams(docEl)
     showImages(docEl, images, recheck)
-    numberEquations()
+    if (mathStyleLoading) numberEquations(docEl)
     o.refreshFind()
   }
 
@@ -122,8 +122,9 @@ export function mountPage(o: {
     /** The HTML a block was drawn from, if tracked. */
     htmlOf: placer.htmlOf,
 
-    /** Draws a piece of the file on its own, with the file's link definitions. */
-    renderPart: (text: string): Block[] => render(text, { definitions }).blocks,
+    /** Draws a piece of the file on its own, with the file's link definitions and the commands defined before `from`. */
+    renderPart: (text: string, from = Infinity): Block[] =>
+      render(text, { definitions, commands: commands.filter(({ at }) => at < from).map(({ tex }) => tex) }).blocks,
 
     /** Shows the whole page; `rendered` is `text` already rendered, if it is, and `held` the block
      *  being typed in, which stays as it is. */
@@ -142,7 +143,7 @@ export function mountPage(o: {
         else placer.place(page.blocks, held) // raw HTML in it is already cleaned
       }
       o.refreshFolds() // before the scroll position is put back: folded sections take no room
-      definitions = page.definitions
+      keepDefinitions(page)
       showOutline(page.toc)
       showWords(page.words)
       metaText = rendered ? null : text // `rendered` may be put together from two texts
@@ -161,14 +162,13 @@ export function mountPage(o: {
       if (!inCell) ensureTabStop()
     },
 
-    /** The outline, word count, link definitions and source ranges from the whole file. */
+    /** The outline, word count, definitions and source ranges from the whole file. */
     refreshMeta(text: string): (BlockRender & { definitionsChanged: boolean }) | null {
       try {
         const page = renderBlocks(text, { mdx, metaOnly: true })
         showOutline(page.toc)
         showWords(page.words)
-        const definitionsChanged = page.definitions !== definitions
-        definitions = page.definitions
+        const definitionsChanged = keepDefinitions(page)
         metaText = text
         return { ...page, definitionsChanged }
       } catch {

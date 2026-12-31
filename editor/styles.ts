@@ -209,6 +209,10 @@ blockquote { margin: 1em 0; padding: .1em 1em; border-left: 3px solid var(--lav)
   background: color-mix(in srgb, var(--lav) 7%, transparent); border-radius: 0 6px 6px 0; }
 code.ic { font-family: var(--md-code-font, ui-monospace, "SF Mono", Menlo, monospace); font-size: .88em; color: var(--mint);
   background: color-mix(in srgb, var(--mint) 12%, transparent); padding: .12em .38em; border-radius: 5px; }
+/* The color a code such as #a5e3eb stands for (src/colorCodes.ts), on the page and in an open block. */
+.swatch { white-space: nowrap; }
+.swatch::after { content: ''; display: inline-block; width: .72em; height: .72em; margin: 0 .1em 0 .35em; vertical-align: -.05em; border-radius: 2px;
+  background: var(--c); box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 25%, transparent); }
 details { margin: .8em 0; } summary { cursor: pointer; color: var(--cyan); }
 
 .table-wrap { overflow-x: auto; margin: 1em 0; }
@@ -274,8 +278,9 @@ pre .lines > span { padding-right: 14px; box-decoration-break: clone; }
 .v-str { color: var(--fg); } .v-num { color: var(--orange); } .v-bool { color: var(--pink); }
 .v-date { color: var(--green); } .v-null { color: var(--dim); font-style: italic; }
 .chip span { color: inherit; }
-/* link reference definitions ([id]: url): drawn as written, quietly, so they can be found and edited */
-.link-defs { margin: 1em 0; padding-left: 12px; border-left: 3px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere;
+/* What draws nothing itself is drawn as written, quietly, so that it can be found and edited: link reference definitions
+   ([id]: url) and formulas that only define commands (newcommand). */
+.link-defs, .math-defs { margin: 1em 0; padding-left: 12px; border-left: 3px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere;
   font: .8em/1.6 var(--md-code-font, ui-monospace, monospace); color: var(--dim); }
 
 /* footnotes */
@@ -322,6 +327,9 @@ a:has(.badge) { text-decoration: none; }
 .math-block .katex-display { margin: 0; }
 .math-block .katex-tag { right: 2px !important; } /* an equation's number is drawn 2px past its box: that would bring a scrollbar */
 .katex-error { color: var(--pink); }
+.katex [data-href] { cursor: pointer; }
+.katex [data-href]:hover { text-decoration: underline; }
+span.math-defs { display: block; }
 .diagram { padding: 14px; overflow-x: auto; text-align: center; }
 .diagram svg { max-width: 100%; height: auto; }
 .diagram.drawn { background: var(--bg); }

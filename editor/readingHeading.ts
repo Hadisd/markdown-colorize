@@ -70,7 +70,7 @@ export function trackHeading(o: {
   }
   window.addEventListener('keydown', () => gliding?.land(), { capture: true })
 
-  /** Scrolls to the heading or note `id` names (or the top of the page when empty). */
+  /** Scrolls to the heading, note or equation `id` names (or the top of the page when empty). */
   const goTo = (id: string): void => {
     o.beforeJump() // the block being edited closes first: that can move the heading
     gliding?.stop()
@@ -93,7 +93,9 @@ export function trackHeading(o: {
       to.top = scroll.scrollTop
       update()
     }
-    gliding = glide({ scroll, docEl, find: () => byId(to.id), landed })
+    // The label of an equation is in the middle of its formula: all of that is shown.
+    const find = (): HTMLElement | null => byId(to.id)?.closest<HTMLElement>('.math-block') ?? byId(to.id)
+    gliding = glide({ scroll, docEl, find, landed })
     update()
   }
   return { changed: () => { headings = null }, update, goTo }

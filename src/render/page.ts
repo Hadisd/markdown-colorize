@@ -1,11 +1,17 @@
 // marked, set up for one page: its headings get ids and go into the outline, and code, callouts, links,
 // images, tables and task boxes are drawn the way the editor expects.
-import { Marked, type Token, type Tokens } from 'marked'
+import { Marked, Renderer, type Token, type Tokens } from 'marked'
+import { colorCodes, MAY_HAVE_COLOR } from '../colorCodes'
 import { isTree } from '../tree'
-import { emojiInline, footnoteExtensions, markInline, mathBlock, mathInline, renderMath, type Notes } from './extensions'
+import {
+  BRACKET_START, bracketMathBlock, bracketMathInline, emojiInline, footnoteExtensions, markInline, mathBlock, mathInline, mathRenderers,
+  type Notes
+} from './extensions'
 import { highlight } from './highlight'
 import { cleanHtml, imageHtml, safeUrl } from './html'
 import { inLineBoxes } from './lineBoxes'
+import type { Definition } from './math/arguments'
+import { renderMath } from './math/renderMath'
 import { JSX_START } from './mdx'
 import { ANCHOR_PREFIX, decodeEntities, escapeHtml } from './text'
 
@@ -80,8 +86,18 @@ export const plainText = (tokens: Token[]): string =>
     })
     .join('')
 
-type PageContext = { toc: TocEntry[]; seen: Map<string, number>; notes: Notes }
-let active: PageContext = { toc: [], seen: new Map(), notes: { number: new Map(), seenRef: new Set() } }
+type PageContext = {
+  toc: TocEntry[]
+  seen: Map<string, number>
+  notes: Notes
+  /** The file's own commands that the formulas of the block being drawn may use. */
+  macros: Record<string, Definition>
+}
+let active: PageContext = { toc: [], seen: new Map(), notes: { number: new Map(), seenRef: new Set() }, macros: {} }
+
+export const setMacros = (macros: Record<string, Definition>): void => {
+  active.macros = macros
+}
 
 // GitHub's anchors (as github-slugger makes them): lower case, only letters, marks, digits, "_",
 // "-" and spaces kept, and each space a "-", so "Foo & Bar" is #foo--bar, "🚀 Launch" is #-launch
@@ -112,9 +128,24 @@ export const formatHeading = (depth: number, id: string, inner: string): string 
 const addHeading = (tokens: Token[], depth: number): string => addHeadingText(plainText(tokens), depth)
 
 const noteExtensions = footnoteExtensions(() => active.notes)
+const mathDrawing = mathRenderers((tex, display, inParagraph) => renderMath(tex, display, active.macros, inParagraph))
 
 type CompiledMarked = { md: Marked; parser: InstanceType<Marked['Parser']> }
 const markedCache = new Map<number, CompiledMarked>()
+
+/** A square after each color code in a text without tags. */
+const withSwatches = (html: string, inCode: boolean): string => {
+  let out = ''
+  let at = 0
+  for (const { from, to, code } of colorCodes(html, inCode)) {
+    out += `${html.slice(at, from)}<span class="swatch" style="--c:${code}">${code}</span>`
+    at = to
+  }
+  return at === 0 ? html : out + html.slice(at)
+}
+
+/** The bit of a page with footnotes. */
+export const NOTES = 32
 
 const buildMarked = (mask: number): CompiledMarked => {
   const mdx = (mask & 1) !== 0
@@ -122,17 +153,25 @@ const buildMarked = (mask: number): CompiledMarked => {
   const hasDollar = (mask & 4) !== 0
   const hasMark = (mask & 8) !== 0
   const hasEmoji = (mask & 16) !== 0
-  const hasNotes = (mask & 32) !== 0
+  const hasNotes = (mask & NOTES) !== 0
+  const hasBracketMath = (mask & 64) !== 0
+  const hasColors = (mask & 128) !== 0
   const md = new Marked({ gfm: true, breaks: false })
   // Extension start hooks scan remaining text even when their syntax never appears: only enable what is present.
   const extensions = [
     ...(hasDoubleDollar ? [mathBlock] : []),
     ...(hasDollar ? [mathInline] : []),
+    ...(hasBracketMath ? [bracketMathBlock, bracketMathInline] : []),
+    ...(hasDollar || hasBracketMath ? mathDrawing : []),
     ...(hasMark ? [markInline] : []),
     ...(hasEmoji ? [emojiInline] : []),
     ...(hasNotes ? noteExtensions : [])
   ]
   if (extensions.length > 0) md.use({ extensions })
+  if (hasColors) {
+    const plain = new Renderer()
+    md.use({ renderer: { text: (token) => ('tokens' in token && token.tokens ? false : withSwatches(plain.text(token), false)) } })
+  }
   md.use({
     renderer: {
       heading({ tokens, depth }: Tokens.Heading): string {
@@ -143,7 +182,7 @@ const buildMarked = (mask: number): CompiledMarked => {
       code({ text, lang }: Tokens.Code): string {
         const info = (lang ?? '').trim()
         if (/^(math|katex)$/i.test(info)) {
-          return renderMath(text, true)
+          return renderMath(text, true, active.macros)
         }
         if (/^mermaid$/i.test(info)) {
           // The editor draws the diagram after loading; until then (or if it fails) the source shows.
@@ -166,7 +205,8 @@ const buildMarked = (mask: number): CompiledMarked => {
       },
       codespan({ text }: Tokens.Codespan): string {
         // marked hands over the raw text; it must be escaped here or `<img onerror=...>` would run.
-        return `<code class="ic">${escapeHtml(text)}</code>`
+        const code = escapeHtml(text)
+        return `<code class="ic">${hasColors ? withSwatches(code, true) : code}</code>`
       },
       blockquote({ tokens }: Tokens.Blockquote): string {
         const first = tokens[0]
@@ -262,20 +302,24 @@ export const withMarked = <T>(
   const hasMark = source.includes('==')
   const hasEmoji = source.includes(':')
   const hasNotes = notes.number.size > 0
+  const hasBracketMath = BRACKET_START.test(source)
+  const hasColors = MAY_HAVE_COLOR.test(source)
   const mask =
     (mdx ? 1 : 0) |
     (hasDoubleDollar ? 2 : 0) |
     (hasDollar ? 4 : 0) |
     (hasMark ? 8 : 0) |
     (hasEmoji ? 16 : 0) |
-    (hasNotes ? 32 : 0)
+    (hasNotes ? NOTES : 0) |
+    (hasBracketMath ? 64 : 0) |
+    (hasColors ? 128 : 0)
   let compiled = markedCache.get(mask)
   if (!compiled) {
     compiled = buildMarked(mask)
     markedCache.set(mask, compiled)
   }
   const prev = active
-  active = { toc, seen, notes }
+  active = { toc, seen, notes, macros: {} }
   try {
     return fn({ ...compiled, mask })
   } finally {

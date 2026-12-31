@@ -9,7 +9,7 @@ const MAX_BROWSERS = 8
 const PAGE_MS = 40_000
 const CASE_MS = 15_000
 const STUCK = 'the page does not answer'
-const GROUPS = ['typing', 'emptyCode', 'erasing', 'clipboard', 'joining', 'items', 'places', 'clicks', 'outside', 'random']
+const GROUPS = ['typing', 'emptyCode', 'erasing', 'clipboard', 'joining', 'items', 'places', 'science', 'clicks', 'outside', 'random']
 
 const wanted = process.argv[2] ?? ''
 const queue = []

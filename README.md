@@ -6,7 +6,7 @@ A colorful view for Markdown and MDX files that you can edit in place.
 
 - **Click to edit** any paragraph, list item, table cell or line of code. Changes save as you type.
 - **Tables, tasks and callouts:** add rows and columns, tick boxes, use `> [!NOTE]` and friends.
-- **Code, math and diagrams:** 25+ languages, `$formulas$` and `mermaid`.
+- **Code, math and diagrams:** 25+ languages, `$formulas$` with chemistry, units and physics, and `mermaid`.
 - **Images:** paste a screenshot or drop a file, and it is saved beside the document.
 - **Drag to move** a block or a list item, or add a new one with **+**.
 - **Find, outline and folding** for long files.

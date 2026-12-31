@@ -76,7 +76,7 @@ export function mountBlockEditing(view: View, o: {
     file.record(file.before, file.text) // one undo step per editing session
     // Blocks after this one moved by however much the file grew or shrank.
     shiftBlocksAfter(box, file.text.length - file.before.length)
-    // The whole file first: the outline, the word count, and the link definitions this block may use.
+    // The whole file first: the outline, the word count, and the definitions of links and commands this block may use.
     // A definition added, changed or removed is used by other blocks too, so the page is redrawn.
     const meta = changed ? page.refreshMeta(file.text) : null
     // Removing a note changes other notes' numbers too.
@@ -89,7 +89,7 @@ export function mountBlockEditing(view: View, o: {
     } else {
       let pieces: Block[] = []
       try {
-        if (text.trim() !== '') pieces = page.renderPart(text)
+        if (text.trim() !== '') pieces = page.renderPart(text, from)
       } catch {
         pieces = []
       }

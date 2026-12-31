@@ -1,5 +1,6 @@
 import type { LiveEditor } from './vendor/live.js'
 import { spanOf } from './blocks'
+import { isBracketBlock } from './bracketMath'
 import { drawnSelection, selectDrawn, textOffsets } from './drawnText'
 import { sourceRange, type FormatEdit } from './format'
 import type { SelectionTarget } from './selectionBar'
@@ -25,7 +26,7 @@ export function formatTarget(o: {
     const selected = host.contains(range.commonAncestorContainer) ? editor.selection() : null
     const text = editor.getText()
     // Nothing is formatted in code, formulas, HTML and front matter.
-    if (!selected || /^\s*(?:```|~~~|\$\$|<|---[ \t]*\n)/.test(text)) return null
+    if (!selected || /^\s*(?:```|~~~|\$\$|<|---[ \t]*\n)/.test(text) || isBracketBlock(text)) return null
     return { text, ...selected, apply: (edit) => editor.replace(edit) }
   }
   const { cell } = o

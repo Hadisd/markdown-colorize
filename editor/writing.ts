@@ -4,7 +4,7 @@ import { gapsAt } from './addBlock'
 import type { StartEdit } from './blockEditing'
 import { setSpan, shownBeside, spanOf } from './blocks'
 import { isInline, selectDrawn } from './drawnText'
-import { BLOCK_START, cutText, formatRange, hasFormat, isWebAddress, markLength, onlyText } from './format'
+import { cutText, formatRange, hasFormat, isWebAddress, markLength, onlyText, startsBlock } from './format'
 import type { formatTarget } from './formatTarget'
 import { jump } from './inView'
 import { withPlainBreaks } from './openFile'
@@ -15,7 +15,7 @@ import { mountTyping } from './typing'
 import type { View } from './view'
 
 /** Whether pasted text is blocks of its own, not words for the text that is there. */
-const isBlocks = (text: string): boolean => /\S[^\S\n]*\n\s*\S/.test(text) || BLOCK_START.test(text)
+const isBlocks = (text: string): boolean => /\S[^\S\n]*\n\s*\S/.test(text) || startsBlock(text)
 
 export function mountWriting(view: View, o: {
   tables: ReturnType<typeof mountTableEditing>

@@ -9,7 +9,9 @@ import { scanNotes } from './render/extensions'
 import { frontMatterHtml } from './render/frontMatter'
 import { cachedHeadings, cachedSingleHeading, collectHeadings, hasHeadingLine } from './render/headings'
 import { createFiller } from './render/inline'
-import { addHeadingText, formatHeading, plainText, withMarked, type TocEntry } from './render/page'
+import { defines } from './render/math/macros'
+import { fileMacros } from './render/math/renderMath'
+import { addHeadingText, formatHeading, NOTES, plainText, setMacros, withMarked, type TocEntry } from './render/page'
 import { addLinks, cutIntoPieces, type Piece } from './render/pieces'
 import { escapeHtml } from './render/text'
 import { countFileWords } from './render/words'
@@ -23,6 +25,8 @@ export type RenderOptions = {
   mdx?: boolean
   /** The file's link reference definitions, for a piece of it drawn on its own (one edited block). */
   definitions?: string
+  /** The formulas before that piece that define commands. */
+  commands?: string[]
   /** Return source ranges, outline, word count and definitions without generating HTML. */
   metaOnly?: boolean
 }
@@ -37,6 +41,8 @@ export type BlockRender = {
   words: number
   /** The text's own link reference definitions ([id]: url), for `RenderOptions.definitions`. */
   definitions: string
+  /** The formulas that define commands (\newcommand), with the place of their block, for `RenderOptions.commands`. */
+  commands: { at: number; tex: string }[]
 }
 
 type Compiled = Parameters<Parameters<typeof withMarked>[5]>[0]
@@ -55,14 +61,21 @@ const linksOf = (md: Marked, source: string): Links => {
 
 const NO_LINKS = new Set(['code', 'hr', 'mathBlock'])
 
-/** Draws the pieces of one page. `links` are all the page's link definitions, `definitions` the same as Markdown. */
-const createDrawing = ({ md, parser, mask }: Compiled, links: Links, definitions: string, hasNotes: boolean) => {
+/** The formulas in each block that define commands: a redraw does not look for them again. */
+const definingFormulas = new Map<string, string[]>()
+const MAX_DEFINING = 500
+
+/** Draws the pieces of one page, from the top. `links` are all the page's link definitions, `definitions` the same as
+ *  Markdown, and `commands` formulas in front of it that define some. */
+const createDrawing = ({ md, parser, mask }: Compiled, links: Links, definitions: string, commands: string[], hasNotes: boolean) => {
   const lexer = new md.Lexer(md.defaults)
   addLinks(lexer.tokens.links, links)
   const fill = createFiller(lexer)
   const usedBy = definitions === '' ? null : definitionPicker(definitions)
-  // What else changes how a block is drawn: MDX, and which extensions this page turned on (without notes bit).
-  const switches = `${mask & 31}\n`
+  // What else changes how a block is drawn: MDX, and which extensions this page turned on.
+  const switches = `${mask & ~NOTES}\n`
+  const known = fileMacros()
+  for (const tex of commands) known.read(tex)
 
   /** The piece's Markdown, after the definitions of the links in it. */
   const markdownOf = (p: Piece): string => {
@@ -77,6 +90,25 @@ const createDrawing = ({ md, parser, mask }: Compiled, links: Links, definitions
     return p.token
   }
 
+  /** The formulas of the piece that define commands. The pieces from here on can use them. */
+  const readCommands = (p: Piece): string[] => {
+    if (!defines(p.source)) return []
+    const key = switches + p.source
+    let found = definingFormulas.get(key)
+    if (!found) {
+      found = []
+      const add = ({ type, text, lang }: Token & { text?: string; lang?: string }): void => {
+        const isFormula = type === 'mathInline' || type === 'mathBlock' || (type === 'code' && /^(?:math|katex)$/i.test(lang?.trim() ?? ''))
+        if (isFormula && defines(text!)) found!.push(text!)
+      }
+      md.walkTokens(p.token ? [tokenOf(p)!] : md.lexer(p.source), add)
+      if (definingFormulas.size >= MAX_DEFINING) definingFormulas.clear()
+      definingFormulas.set(key, found)
+    }
+    for (const tex of found) known.read(tex)
+    return found
+  }
+
   /** Puts the headings of the piece in the outline. */
   const listHeadings = (p: Piece): void => {
     if (!(p.knownHasHeading ?? (hasHeadingLine(p.source) || hasNote(p.source)))) return
@@ -87,8 +119,8 @@ const createDrawing = ({ md, parser, mask }: Compiled, links: Links, definitions
   }
 
   /** A heading on its own: its HTML and text are kept, so a redraw only gives it its id. */
-  const headingHtml = (p: Piece, markdown: string): string | null => {
-    const heading = cachedSingleHeading(switches + markdown, () => {
+  const headingHtml = (p: Piece, markdown: string, key: string): string | null => {
+    const heading = cachedSingleHeading(key + markdown, () => {
       const token = p.token ? tokenOf(p) : md.lexer(markdown).find((t) => t.type === 'heading')
       if (!token) return null
       const { depth, tokens } = token as Tokens.Heading
@@ -100,17 +132,20 @@ const createDrawing = ({ md, parser, mask }: Compiled, links: Links, definitions
   const html = (p: Piece): string => {
     if (p.defs) return `<div class="link-defs">${escapeHtml(p.source)}</div>\n`
     const markdown = markdownOf(p)
+    const { macros, key: commandsKey } = known.usedIn(p.source)
+    setMacros(macros)
+    const key = switches + commandsKey
     const isNumbered = hasNote(markdown)
-    const heading = p.knownSingleHeading && !isNumbered ? headingHtml(p, markdown) : null
+    const heading = p.knownSingleHeading && !isNumbered ? headingHtml(p, markdown, key) : null
     if (heading !== null) return heading
     const parse = (): string => {
       const token = tokenOf(p)
       return token ? parser.parse([token]) : md.parse(markdown, { async: false }) as string
     }
     const isPageWide = isNumbered || (p.knownHasHeading ?? hasHeadingLine(markdown))
-    return isPageWide ? parse() : cachedBlockHtml(switches + (p.cacheTag ?? '') + markdown, parse)
+    return isPageWide ? parse() : cachedBlockHtml(key + (p.cacheTag ?? '') + markdown, parse)
   }
-  return { html, listHeadings }
+  return { html, listHeadings, readCommands }
 }
 
 /**
@@ -138,17 +173,19 @@ export function renderBlocks(source: string, options: RenderOptions = {}): Block
     addLinks(all, links)
     const own = defs.join('\n')
     const definitions = given.trim() === '' ? own : own === '' ? given : `${given}\n${own}`
-    const drawing = createDrawing(compiled, all, definitions, notes.number.size > 0)
+    const drawing = createDrawing(compiled, all, definitions, options.commands ?? [], notes.number.size > 0)
+    const commands: BlockRender['commands'] = []
 
     const blocks: Block[] = front
       ? [{ from: 0, to: front[0].trimEnd().length, html: options.metaOnly ? '' : frontMatterHtml(front[1]) }]
       : []
     for (const p of pieces) {
+      for (const tex of drawing.readCommands(p)) commands.push({ at: p.from, tex })
       if (options.metaOnly && !p.defs) drawing.listHeadings(p)
       blocks.push({ from: p.from, to: p.to, html: options.metaOnly ? '' : drawing.html(p) })
     }
     blocks.sort((a, b) => a.from - b.from)
     // A piece of a file is not counted.
-    return { blocks, toc, words: isFile ? countFileWords(base === 0 ? text : text.slice(base)) : 0, definitions: own }
+    return { blocks, toc, words: isFile ? countFileWords(base === 0 ? text : text.slice(base)) : 0, definitions: own, commands }
   })
 }

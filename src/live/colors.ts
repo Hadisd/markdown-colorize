@@ -4,6 +4,7 @@ import { StateEffect, StateField, type EditorState, type Range } from '@codemirr
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { FRONT_MATTER } from '../../editor/frontMatter'
+import { colorCodes } from '../colorCodes'
 import { isTree } from '../tree'
 
 /** `codeLang` and `highlight` as in LiveOptions; without `highlight`, code gets no colors. */
@@ -83,6 +84,12 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
     }
   }
 
+  const swatches = (from: number, to: number, inCode: boolean): void => {
+    for (const found of colorCodes(doc.sliceString(from, to), inCode)) {
+      items.push(Decoration.mark({ class: 'swatch', attributes: { style: `--c:${found.code}` } }).range(from + found.from, from + found.to))
+    }
+  }
+
   // Front matter is plain YAML: dim and monospace, with no Markdown styling inside it.
   const fmEnd =
     doc.length >= 7 && doc.sliceString(0, 3) === '---'
@@ -138,6 +145,7 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
         }
         case 'InlineCode':
           mark(from, to, 'cm-ic')
+          swatches(from, to, true)
           return false
         case 'Emphasis':
         case 'StrongEmphasis':
@@ -227,6 +235,12 @@ export function buildDecorations(state: EditorState, options: DecoOptions): Colo
       mark(at + 2, at + m[0].length - 2, 'cm-mark')
       mark(at + m[0].length - 2, at + m[0].length, 'cm-syntax')
     }
+  }
+
+  let from = 0
+  for (const [start, end] of [...codeSpans, [text.length, text.length]]) {
+    if (start > from) swatches(from, start, false)
+    from = Math.max(from, end)
   }
 
   for (const [start, classes] of lineClasses) {

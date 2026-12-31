@@ -6,7 +6,11 @@
 - **Footnotes** (`[^1]` with `[^1]: note`), `==highlighted==` text and `:emoji:` shortcodes.
 - **Front matter** shown as a property list: keys, values and tag chips.
 - **Code blocks** highlighted for 25+ languages, with a Copy button.
-- **Math** with `$inline$`, `$$display$$` and `math` blocks.
+- **Math** with `$inline$`, `$$display$$` and `math` blocks, and with LaTeX's own `\(inline\)` and `\[display\]`. Escaped brackets that hold no formula, such as `\[1\]`, stay text.
+- **Science in formulas:** chemistry (`\ce{2H2 + O2 -> 2H2O}`), numbers and units (`\qty{9.81}{\metre\per\second\squared}`, `\SI{3}{m/s}`, `\num{6.02e23}`, `\ang{30;15}`), and the shorthands of the physics package (`\dv{f}{x}`, `\pdv`, `\abs`, `\qty(…)`, `\braket`, `\mqty`).
+- **Your own commands:** a `\newcommand`, `\def` or `\DeclareMathOperator` in one formula works in all formulas after it. A formula that only defines commands is shown as written.
+- **Numbered equations:** `\label{eq:a}` gives an equation a number, and `\eqref{eq:a}`, in a formula or a sentence, shows that number and leads there.
+- **Color codes** such as `#a5e3eb`, `rgb(165, 227, 235)` and `hsl(187 64% 78%)` have a small square in their color; short ones (`#fff`) only in inline code. `#123` and words like `#facade` do not.
 - **Diagrams** from `mermaid` blocks, drawn in the page's colors.
 - **Links** open with a click: web addresses in the browser, `#headings` on the page, and other files (`./docs/setup.md`, `/docs/setup.md` from the workspace root) in an Orca tab. While editing, use `Ctrl/Cmd+click`.
 - **Images** from files next to the document (`./img/a.png`, `/docs/a.png` from the workspace root) and from the web, plus `<img>` tags with their `width`.

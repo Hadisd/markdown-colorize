@@ -1,4 +1,5 @@
 // The parts of a list item or a quote that are not text: code, formulas and tables.
+import { bracketBlockAt } from './bracketMath'
 
 export type LiteralBlock = { kind: 'code' | 'math' | 'table'; from: number; to: number }
 
@@ -26,10 +27,11 @@ export function literalBlocks(raw: string): LiteralBlock[] {
       kind = 'code'
       do last++
       while (last < lines.length && !(lines[last].inner.startsWith(fence[1]) && /^(`+|~+)[ \t]*$/.test(lines[last].inner)))
-    } else if (text.startsWith('$$')) {
+    } else if (text.startsWith('$$') || bracketBlockAt(raw, from)) {
       kind = 'math'
-      if (!/^\$\$.*\S.*\$\$[ \t]*$/.test(text)) do last++
-      while (last < lines.length && !/\$\$[ \t]*$/.test(lines[last].inner))
+      const end = text.startsWith('$$') ? /\$\$[ \t]*$/ : /\\\][ \t]*$/
+      if (!end.test(text.slice(2)) || text.length < 5) do last++
+      while (last < lines.length && !end.test(lines[last].inner))
     } else if (text.includes('|') && lines[i + 1]?.inner.includes('-') && RULE.test(lines[i + 1].inner)) {
       kind = 'table'
       while (last + 1 < lines.length && lines[last + 1].inner !== '') last++

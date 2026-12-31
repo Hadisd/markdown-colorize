@@ -1,32 +1,10 @@
-// Syntax marked does not know: math, ==highlighted== text, :emoji: shortcodes and footnotes.
+// Syntax marked does not know: math (drawn by math/renderMath.ts), ==highlighted== text, :emoji: shortcodes and footnotes.
 import type { TokenizerAndRendererExtension, Tokens } from 'marked'
-import katex from 'katex'
+import { bracketBlockAt, bracketMathAt } from '../../editor/bracketMath'
 import { EMOJI, MAX_EMOJI_NAME } from '../emoji'
-import { ANCHOR_PREFIX, escapeHtml } from './text'
+import { ANCHOR_PREFIX } from './text'
 
-// ---- math: $inline$, $$display$$ and ```math blocks, drawn by KaTeX ----
-
-export const renderMath = (tex: string, display: boolean, inParagraph = false): string => {
-  try {
-    const out = katex.renderToString(tex, {
-      displayMode: display,
-      throwOnError: false,
-      errorColor: '#e06c84',
-      strict: 'ignore',
-      trust: false,
-      maxSize: 30,
-      maxExpand: 300,
-      output: 'htmlAndMathml'
-    })
-    if (!display) {
-      return out
-    }
-    // $$…$$ inside a sentence: a <div> there would end the paragraph, so the same box as a <span>.
-    return inParagraph ? `<span class="math-block">${out}</span>` : `<div class="math-block">${out}</div>\n`
-  } catch {
-    return `<code class="ic">${escapeHtml(tex)}</code>`
-  }
-}
+// ---- math: $inline$, $$display$$, \(…\), \[…\] and ```math blocks ----
 
 type MathToken = Tokens.Generic & { text: string; display: boolean }
 
@@ -47,8 +25,22 @@ export const mathInline: TokenizerAndRendererExtension = {
       return { type: 'mathInline', raw: single[0], text: single[1], display: false }
     }
     return undefined
-  },
-  renderer: (token) => renderMath((token as MathToken).text, (token as MathToken).display, true)
+  }
+}
+
+/** What a formula without $ starts with, or a \eqref to an equation. */
+export const BRACKET_START = /\\(?:[([]|eqref\{)/
+/** \(…\), \[…\], and \eqref{…}, in a sentence. */
+export const bracketMathInline: TokenizerAndRendererExtension = {
+  name: 'mathInline',
+  level: 'inline',
+  start: (src) => src.search(BRACKET_START),
+  tokenizer(src, before): MathToken | undefined {
+    const found = bracketMathAt(src, 0, before.length === 0 || before.at(-1)!.raw.endsWith('\n'))
+    if (found) return { type: 'mathInline', raw: found.raw, text: found.tex, display: found.display }
+    const raw = /^\\eqref\{[^{}\n]+\}/.exec(src)?.[0]
+    return raw === undefined ? undefined : { type: 'mathInline', raw, text: raw, display: false }
+  }
 }
 
 // $$, the formula and $$, with nothing after the closing $$ on its line. The formula holds no $$, so
@@ -88,10 +80,28 @@ export const mathBlock: TokenizerAndRendererExtension = {
     if (src.charCodeAt(0) !== 36 || src.charCodeAt(1) !== 36 || !isMathBlockAt(src, 0)) return undefined
     const m = MATH_BLOCK.exec(src)
     return m ? { type: 'mathBlock', raw: m[0], text: m[1].trim(), display: true } : undefined
-  },
-  renderer: (token) => renderMath((token as MathToken).text, true)
+  }
 }
 
+/** \[…\] on lines of its own. */
+export const bracketMathBlock: TokenizerAndRendererExtension = {
+  name: 'mathBlock',
+  level: 'block',
+  start(src) {
+    for (let i = src.indexOf('\n\\['); i >= 0; i = src.indexOf('\n\\[', i + 1)) if (bracketBlockAt(src, i + 1)) return i + 1
+    return undefined
+  },
+  tokenizer(src): MathToken | undefined {
+    const found = bracketBlockAt(src, 0)
+    return found ? { type: 'mathBlock', raw: found.raw, text: found.tex, display: true } : undefined
+  }
+}
+
+/** Draws the formulas with `draw`. */
+export const mathRenderers = (draw: (tex: string, display: boolean, inParagraph: boolean) => string): TokenizerAndRendererExtension[] => [
+  { name: 'mathInline', renderer: (token) => draw((token as MathToken).text, (token as MathToken).display, true) },
+  { name: 'mathBlock', renderer: (token) => draw((token as MathToken).text, true, false) }
+]
 
 // ---- ==highlighted== text and :emoji: shortcodes ----
 

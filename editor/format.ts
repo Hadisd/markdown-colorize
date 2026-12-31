@@ -1,5 +1,6 @@
 // Bold, italic and the other inline formats, as edits to Markdown text: which formats a selection
 // has, how to put one on or take it off, and where text selected on the drawn page is in the source.
+import { allBracketMath, isBracketBlock } from './bracketMath'
 
 export type Format = 'bold' | 'italic' | 'strike' | 'mark' | 'code' | 'link'
 /** Replace from..to with `insert`, then select selFrom..selTo of the new text. */
@@ -34,7 +35,9 @@ const blank = (text: string, from: number, to: number, fill: string): string =>
 /** Every inline format in `source`, with the place of its markers. */
 function spansOf(source: string): Span[] {
   const spans: Span[] = []
-  let text = source.replace(/\\[^\w\s]/g, FILL + FILL)
+  let text = source
+  for (const { from, to } of allBracketMath(source)) text = blank(text, from, to, FILL)
+  text = text.replace(/\\[^\w\s]/g, FILL + FILL)
   for (const m of text.matchAll(/(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n)[\s\S])*?[^`])\1(?!`)/g)) {
     const end = m.index + m[0].length
     spans.push({ kind: 'code', open: [m.index, m.index + m[1].length], close: [end - m[1].length, end] })
@@ -184,7 +187,9 @@ export function joined(a: string, b: string): [string, string] {
   }
 }
 
-/** What starts a block of its own when a pasted text begins with it. */
+/** Whether a pasted text begins with what starts a block of its own. */
+export const startsBlock = (text: string): boolean => BLOCK_START.test(text) || isBracketBlock(text)
+/** Its mark is in the first group. */
 export const BLOCK_START = /^ {0,3}(#{1,6} |[-*+] |\d{1,9}[.)] |>|`{3}|~{3}|\||\$\$|!\[)/
 
 /**
@@ -257,7 +262,8 @@ export function onlyText(source: string, from: number, to: number): string {
 export function sourceRange(raw: string, before: string, selected: string): { from: number; to: number } | null {
   // Markdown that is not drawn as its own text is blanked, so no letter is found in a web address.
   let text = raw
-  for (const m of raw.matchAll(MATH)) text = blank(text, m.index, m.index + m[0].length, ' ')
+  for (const { from, to } of allBracketMath(raw)) text = blank(text, from, to, ' ')
+  for (const m of text.matchAll(MATH)) text = blank(text, m.index, m.index + m[0].length, ' ')
   for (const m of text.matchAll(LINK)) {
     const end = m.index + m[0].length
     text = blank(text, m[1] ? m.index : end - m[3].length, end, ' ')

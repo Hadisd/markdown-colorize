@@ -7,6 +7,7 @@ import { mountAppearance } from './appearance'
 import { mountBlockEditing, NOTE_MARK } from './blockEditing'
 import { mountBlockKeys } from './blockKeys'
 import { shownBeside, spanOf } from './blocks'
+import { isBracketBlock } from './bracketMath'
 import { mountClicks } from './clicks'
 import { el } from './dom'
 import { mountFind } from './find'
@@ -110,7 +111,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   const located = askLocation(askWorker, firstText).catch(() => readLocation(null))
   identify(located.then(({ files, root }) => documentIdentity(firstText, files, root)))
   const file = createOpenFile(doc, () => buttons.update(file.history))
-  if (file.text.includes('$') || /`{3,}\s*(?:math|katex)\b/i.test(file.text)) page.preloadMathCss()
+  if (/\$|\\[([]|(?:`{3}|~{3})\s*(?:math|katex)\b/i.test(file.text)) page.preloadMathCss()
   const canEdit = !doc.readOnly
   docEl.classList.toggle('editable', canEdit)
 
@@ -288,7 +289,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   }
   /** Code, a formula or front matter: an image's Markdown would be text there. */
   const isLiteral = (e: NonNullable<typeof file.editing>): boolean =>
-    e.from === 0 && hasFrontMatter() || /^ {0,3}(?:`{3}|~{3}|\$\$)/.test(file.text.slice(e.from, e.from + 10))
+    e.from === 0 && hasFrontMatter() || /^ {0,3}(?:`{3}|~{3}|\$\$)/.test(file.text.slice(e.from, e.from + 10)) || isBracketBlock(file.text.slice(e.from, e.to))
   mountImageAdding({
     scroll,
     docEl,

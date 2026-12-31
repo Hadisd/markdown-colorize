@@ -1,4 +1,5 @@
 import { listItemRanges } from './vendor/render.js'
+import { isBracketBlock } from './bracketMath'
 import { beforeCaret, caretIn, sourceOffsetAt } from './sourceOffset'
 
 export type PartHit = { from: number; cursor: number } & (
@@ -225,7 +226,7 @@ export const linelessAt = (raw: string): number | undefined => /^ {0,3}(`{3,}|~{
 
 /** Where text goes on at the end of a block: before a last line that closes or underlines it. */
 export const textEnd = (raw: string): number =>
-  linelessAt(raw) ?? (/\n[ \t>]*(?:`{3,}|~{3,}|\$\$|=+|-{2,})[ \t]*$/.exec(raw) ?? /(?<=^\$\$[^$]+)\$\$$/.exec(raw))?.index ?? raw.length
+  linelessAt(raw) ?? (/\n[ \t>]*(?:`{3,}|~{3,}|\$\$|\\\]|=+|-{2,})[ \t]*$/.exec(raw) ?? /(?<=^\$\$[^$]+)\$\$$/.exec(raw) ?? (isBracketBlock(raw) ? /\\\]$/.exec(raw) : null))?.index ?? raw.length
 
 function itemWith(list: Element, raw: string, at: number, parents: ListParent[] = []): PartHit | undefined {
   const ranges = listItemRanges(raw, parents)
