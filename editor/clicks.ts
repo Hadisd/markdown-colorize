@@ -2,7 +2,8 @@
 // space under the text starts a new block.
 import { blockNear } from './blocks'
 import type { ClickLocation, StartEdit } from './blockEditing'
-import { caretAtPoint, partAtPoint, sourceOffsetAt } from './partialEdit'
+import { partAtPoint, textEnd } from './partialEdit'
+import { caretAtPoint, sourceOffsetAt } from './sourceOffset'
 import type { mountTableEditing } from './tableEdit'
 import type { View } from './view'
 
@@ -41,7 +42,7 @@ export function mountClicks(view: View, o: {
     const line = offset === undefined ? undefined : caretAtPoint(x, y)?.getBoundingClientRect()
     return {
       top,
-      at: rebase(from + (offset ?? raw.length)),
+      at: rebase(from + (offset ?? textEnd(raw))),
       line: line?.height ? line.top + line.height / 2 : undefined
     }
   }

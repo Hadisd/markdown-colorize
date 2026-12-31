@@ -196,7 +196,14 @@ export function mountBlockEditing(view: View, o: {
     const mounted = part?.mount()
     const host = mounted?.host ?? box
     if (mounted) box.classList.add('editing-part')
-    else box.replaceChildren()
+    else {
+      // The text stays where it is: the space around it is what the block had.
+      if (existing && box.firstElementChild) {
+        box.style.setProperty('--above', getComputedStyle(box.firstElementChild).marginTop)
+        box.style.setProperty('--below', getComputedStyle(box.lastElementChild!).marginBottom)
+      }
+      box.replaceChildren()
+    }
     const editor = createLive(host, {
       doc: raw,
       codeLang: part?.codeLang,

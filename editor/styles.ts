@@ -356,10 +356,13 @@ a:has(.badge) { text-decoration: none; }
 /* Not in the :hover rule: a cursor is inherited, and all of a block would be styled again when the mouse enters it. */
 #doc.editable .blk { cursor: text; }
 #doc.editable .blk:not(.editing):hover { background: color-mix(in srgb, var(--fg) 3.5%, transparent); }
-.blk.editing { outline: 1px solid color-mix(in srgb, var(--lav) 55%, transparent); background: color-mix(in srgb, var(--lav) 5%, transparent);
-  padding: 4px 6px; margin: 8px -6px; border-radius: 8px; } /* the grip and the + need the rest of the margin */
+/* The frame takes no room, so that nothing moves: it is drawn around the block. The grip and the + need the rest of the margin.
+   No variable is set here: it is inherited, and all in a long list would be styled again. */
+.blk.editing { outline: 1px solid color-mix(in srgb, var(--lav) 55%, transparent); outline-offset: 4px; border-radius: 4px;
+  background: color-mix(in srgb, var(--lav) 5%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lav) 5%, transparent); }
+.blk.editing > .cm-editor { margin: var(--above, .75em) 0 var(--below, .75em); }
 /* The frame of a block being edited fades in. */
-@keyframes edit-in { from { outline-color: transparent; background-color: transparent; } }
+@keyframes edit-in { from { outline-color: transparent; background-color: transparent; box-shadow: 0 0 0 4px transparent; } }
 .blk.editing, .code-line-editor, .list-item-editor { animation: edit-in .16s ease-out; }
 /* ---- The format bar above selected text (selectionBar.ts) ---- */
 #format-bar { position: absolute; z-index: 15; display: flex; gap: 2px; padding: 4px; background: var(--code-bg);
@@ -390,10 +393,10 @@ a:has(.badge) { text-decoration: none; }
 li.moving { --side: -1.5em; opacity: .7; border-radius: 3px; box-shadow: 0 0 0 3px var(--code-bg), var(--side) 0 0 3px var(--code-bg),
   0 0 0 4px var(--line), var(--side) 0 0 4px var(--line), 0 8px 20px rgb(0 0 0 / .3); }
 #grip.held { cursor: grabbing; }
-@media (max-width: 760px) { #grip, #add-block { width: 14px; } .blk.editing { padding: 4px; margin: 8px -4px; } .blk.editing-part { padding: 0; margin: 0; } }
+@media (max-width: 760px) { #grip, #add-block { width: 14px; } }
 @media (prefers-reduced-motion: reduce) { .blk.editing, .code-line-editor, .list-item-editor, #grip, #add-block, #format-bar, #text-size { animation: none; } .drop-line { transition: none; } }
-.blk.editing-part { outline: none; background: none; padding: 0; margin: 0; }
-.code-line-editor { display: inline-block; width: 100%; vertical-align: top; white-space: normal;
+.blk.editing-part { outline: none; background: none; box-shadow: none; }
+.code-line-editor { display: inline-block; width: 100%; vertical-align: baseline; white-space: normal;
   line-height: 1.6; font-style: normal; font-weight: 400; }
 .tree-block .code-line-editor { line-height: 1.2; }
 .code-line-editor, .list-item-editor { outline: 1px solid color-mix(in srgb, var(--lav) 55%, transparent); border-radius: 4px; }
@@ -402,29 +405,40 @@ li.moving { --side: -1.5em; opacity: .7; border-radius: 3px; box-shadow: 0 0 0 3
 .blk-empty .empty { margin-top: 8vh; }
 #doc.editable { min-height: 70vh; }
 .cm-editor { outline: none !important; background: transparent; color: var(--fg); }
-.cm-scroller { font-family: inherit; line-height: inherit; overflow: visible !important; }
+.cm-scroller { font-family: inherit; line-height: inherit !important; overflow: visible !important; }
 /* Without the style containment CodeMirror gives it: with it the browser counts the lists and numbers of the whole page
    again each time an editor opens or closes. */
 .cm-layer { contain: size !important; }
+.cm-lineWrapping { white-space: pre-wrap !important; } /* a space at the end of a row needs no room, as on the page */
 .cm-content { padding: 0 !important; font-family: var(--md-text-font, ui-sans-serif, system-ui, sans-serif); caret-color: var(--fg); }
 .code-line-editor .cm-content { font-family: var(--md-code-font, ui-monospace, monospace); font-size: calc(var(--md-size, 15px) * .87); }
-.cm-line { padding: 0 2px !important; }
-/* A line of a list (src/live/listLines.ts): its text starts --in from the left, on every row, and the marker ends there. */
-.cm-line.cm-li { padding: 0 0 0 var(--in) !important; text-indent: calc(-1 * var(--in)); line-height: 1.7; }
-.cm-line.cm-li-next { padding-top: .25em !important; } /* as between the items on the page */
-.cm-line.cm-codeblock.cm-li { padding: 0 14px 0 calc(var(--in) + 14px) !important; line-height: 1.6; }
-.cm-li-mark { --more: 0em; display: inline-block; box-sizing: border-box; width: calc(var(--in) + var(--more)); margin-left: calc(-1 * var(--more));
+.cm-line { padding: 0 !important; }
+/* A line of a list or quote (src/live/layout.ts): its text starts --in from the left, on every row, and the marks end there. */
+.cm-line.cm-in { padding: var(--over, 0) 0 var(--under, 0) var(--in) !important; text-indent: calc(-1 * var(--in)); }
+.cm-line.cm-quote { padding-right: 1em !important; }
+.cm-line.cm-next { --over: .25em; } /* as between the items on the page */
+.cm-line.cm-gap { line-height: .75; } /* a blank line, as high as the space between two paragraphs */
+.cm-line.cm-codeblock.cm-in { padding: 0 14px 0 calc(var(--in) + 14px) !important; }
+.cm-line.cm-callout { border-left-width: 4px; } .cm-line.cm-callout.cm-gap { line-height: .4; }
+.cm-in-mark { --more: 0em; display: inline-block; box-sizing: border-box; width: calc(var(--in) + var(--more)); margin-left: calc(-1 * var(--more));
   text-indent: 0; text-align: right; white-space: pre; }
 .cm-cursor, .cm-dropCursor { border-left: 2px solid var(--fg) !important; }
 .cm-selectionBackground { background: color-mix(in srgb, var(--lav) 28%, transparent) !important; }
 .cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--lav) 40%, transparent) !important; }
-.cm-h { font-weight: 650; line-height: 1.3; padding-top: .5em !important; }
-.cm-h1 { color: var(--pink); font-size: 1.9em; border-bottom: 1px solid var(--line); padding-bottom: .2em !important; }
-.cm-h2 { color: var(--orange); font-size: 1.5em; border-bottom: 1px solid var(--line); padding-bottom: .15em !important; }
+.cm-h { font-weight: 650; line-height: 1.3; }
+.cm-h:not(:first-child) { padding-top: .5em !important; }
+.cm-h1 { color: var(--pink); font-size: 1.9em; border-bottom: 1px solid var(--line); padding-bottom: .25em !important; }
+.cm-h2 { color: var(--orange); font-size: 1.5em; border-bottom: 1px solid var(--line); padding-bottom: .2em !important; }
 .cm-h3 { color: var(--yellow); font-size: 1.22em; }
 .cm-h4 { color: var(--green); font-size: 1.05em; }
 .cm-h5 { color: var(--cyan); }
-.cm-h6 { color: var(--lav); font-style: italic; }
+.cm-h6 { color: var(--lav); font-size: .95em; font-style: italic; }
+/* A line of = or - under a heading takes the space between the text and the line the page draws. */
+.cm-line.cm-h-over { border: 0; padding-bottom: 0 !important; }
+.cm-line.cm-h-under { padding: 0 !important; font-size: calc(var(--md-size, 15px) * .75); line-height: .64; letter-spacing: -.05em; }
+/* The # marks are on the edge of the frame: beside the text there is no room for them. */
+.cm-h-mark { position: relative; top: calc(-4px - .5em); display: inline-block; box-sizing: border-box; width: 0; white-space: pre; vertical-align: top;
+  font: 600 calc(var(--md-size, 15px) * .75)/1 var(--md-code-font, ui-monospace, monospace); }
 .cm-syntax { color: var(--dim) !important; font-weight: 400; font-style: normal; text-decoration: none; }
 .cm-strong { color: var(--orange); font-weight: 650; }
 .cm-em { color: var(--lav); font-style: italic; }
@@ -432,7 +446,7 @@ li.moving { --side: -1.5em; opacity: .7; border-radius: 3px; box-shadow: 0 0 0 3
 .cm-ic { font-family: var(--md-code-font, ui-monospace, monospace); font-size: .88em; color: var(--mint);
   background: color-mix(in srgb, var(--mint) 12%, transparent); border-radius: 5px; padding: .12em .1em; }
 .cm-link { color: var(--blue); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--blue) 45%, transparent); text-underline-offset: 3px; }
-.cm-quote { border-left: 3px solid var(--lav); background: color-mix(in srgb, var(--lav) 7%, transparent); color: var(--dim); padding-left: 1em !important; }
+.cm-quote { border-left: 3px solid var(--lav); background: color-mix(in srgb, var(--lav) 7%, transparent); color: var(--dim); }
 /* See-through, as the selection is drawn behind the lines: a solid background would hide it. */
 .cm-codeblock, .cm-front { background: color-mix(in srgb, var(--fg) 6%, transparent); }
 .cm-codeblock { font-family: var(--md-code-font, ui-monospace, monospace); font-size: calc(var(--md-size, 15px) * .87);

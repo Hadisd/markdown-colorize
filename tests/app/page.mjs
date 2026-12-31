@@ -34,7 +34,8 @@ function standIn({ text, readOnly }) {
 
 export const pageFor = (text, readOnly) => {
   const file = JSON.stringify({ text, readOnly }).replace(/</g, '\\u003c')
-  return `<!doctype html><meta charset="utf-8"><body><script>(${standIn})(${file})</script><script type="module">import '/main.js'; window.isReady = true</script>`
+  // Without Orca's colors nothing that has a color would be drawn, not even a border.
+  return `<!doctype html><meta charset="utf-8"><style>:root { --orca-background: #fff; --orca-foreground: #222 }</style><body><script>(${standIn})(${file})</script><script type="module">import '/main.js'; window.isReady = true</script>`
 }
 
 const OPEN_MS = 5000

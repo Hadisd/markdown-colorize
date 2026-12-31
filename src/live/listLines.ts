@@ -1,16 +1,13 @@
-// The lines of an open list, laid out as the page draws them: the text of each item stays where it was, and its marker
-// is where the bullet or number was. The indentation in the file is not shown as such.
-import { StateField, type EditorState, type Range } from '@codemirror/state'
-import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
+// The lines of a list: which item each one is in, how far in that is, and where its text starts.
 
 const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)(\[[ xX]\][ \t]+)?|$)/
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
 const FENCE = /^[ \t]*(`{3,}|~{3,})/
 const TAB = 4
-/** Longer lists stay as they are written, so that typing stays fast. */
-const MAX_LINES = 5000
+/** Whether `line` starts an item. */
+export const isItem = (line: string): boolean => ITEM.test(line) && !RULE.test(line)
 
-type ListLine = {
+export type ListLine = {
   /** The line starts an item; else it is more of one. */
   isItem: boolean
   /** How many lists the item is in. */
@@ -35,7 +32,7 @@ const blanksBefore = (line: string, column: number): number => {
   return count
 }
 
-/** What each line of a list is; null for one that is in no item. Exported for tests. */
+/** What each line of a list is; null for one that is in no item. */
 export function listLines(lines: Iterable<string>): (ListLine | null)[] {
   /** The items the line is in, outermost first: the column their text starts at, and whether they are tasks. */
   const open: { column: number; isTask: boolean }[] = []
@@ -45,7 +42,7 @@ export function listLines(lines: Iterable<string>): (ListLine | null)[] {
   for (const line of lines) {
     const blanks = /^[ \t]*/.exec(line)![0]
     const column = columnAfter(blanks)
-    const item = fence === '' && !RULE.test(line) ? ITEM.exec(line) : null
+    const item = fence === '' && isItem(line) ? ITEM.exec(line) : null
     const isNew = item !== null && !(open.length > 0 && column >= open[open.length - 1].column + TAB) // else it is code, or more of a text
     if (isNew) {
       while (open.length > 0 && column < open[open.length - 1].column) open.pop()
@@ -68,34 +65,3 @@ export function listLines(lines: Iterable<string>): (ListLine | null)[] {
   }
   return out
 }
-
-const lineOf = ({ level, isItem, isTask }: ListLine, isFirst: boolean): Decoration =>
-  Decoration.line({ class: `cm-li${isItem && !isFirst ? ' cm-li-next' : ''}`, attributes: { style: `--in: calc(${level} * var(--li-in)${isTask ? ' + var(--task-in)' : ''})` } })
-const markOf = (digits: number): Decoration =>
-  Decoration.mark({ class: 'cm-li-mark', attributes: digits > 0 ? { style: `--more: ${digits * 0.6}em` } : {} })
-
-function layOut(state: EditorState): DecorationSet {
-  const { doc } = state
-  const first = doc.line(1).text
-  if (!ITEM.test(first) || RULE.test(first) || doc.lines > MAX_LINES) return Decoration.none
-  const found: Range<Decoration>[] = []
-  let at = 0
-  let isFirst = true
-  const texts = [...doc.iterLines()]
-  listLines(texts).forEach((line, i) => {
-    if (line) {
-      found.push(lineOf(line, isFirst).range(at))
-      if (line.before > 0) found.push(markOf(line.digits).range(at, at + line.before))
-    }
-    isFirst = false
-    at += texts[i].length + 1
-  })
-  return Decoration.set(found)
-}
-
-/** Lays out a text that starts with a list item. */
-export const listLayout = StateField.define<DecorationSet>({
-  create: layOut,
-  update: (value, tr) => (tr.docChanged ? layOut(tr.state) : value),
-  provide: (field) => EditorView.decorations.from(field)
-})

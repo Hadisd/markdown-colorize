@@ -1,7 +1,5 @@
 import { listItemRanges } from './vendor/render.js'
-
-/** The most Markdown there can be between two letters that are side by side on the page. */
-const MAX_MARKS = 120
+import { beforeCaret, caretIn, sourceOffsetAt } from './sourceOffset'
 
 export type PartHit = { from: number; cursor: number } & (
   { kind: 'code' } | { kind: 'list'; item: HTMLElement; length: number }
@@ -17,78 +15,6 @@ type EditPart = {
 }
 
 type ListParent = NonNullable<Parameters<typeof listItemRanges>[1]>[number]
-
-/** Caret range at viewport point (x, y), using caretRangeFromPoint or the standard caretPositionFromPoint fallback. */
-export const caretAtPoint = (x: number, y: number): Range | null => {
-  if (typeof document.caretRangeFromPoint === 'function') {
-    return document.caretRangeFromPoint(x, y)
-  }
-  const pos = (document as unknown as { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null })
-    .caretPositionFromPoint?.(x, y)
-  if (!pos) return null
-  const range = document.createRange()
-  range.setStart(pos.offsetNode, pos.offset)
-  range.collapse(true)
-  return range
-}
-
-const caretIn = (root: HTMLElement, x: number, y: number): Range | null => {
-  const caret = caretAtPoint(x, y)
-  return caret && root.contains(caret.startContainer) ? caret : null
-}
-
-const beforeCaret = (root: HTMLElement, caret: Range): Range => {
-  const before = document.createRange()
-  before.setStart(root, 0)
-  before.setEnd(caret.startContainer, caret.startOffset)
-  return before
-}
-
-const space = /\s/
-
-/** Matches visible text back to a source position, keeping the caret out of hidden link URLs.
- *  Undefined when the place cannot be told. */
-export function sourceOffsetAt(root: HTMLElement, raw: string, x: number, y: number): number | undefined {
-  if (root.querySelector('.codeblock, .table-wrap, .diagram, .katex-display, .math-block')) return undefined
-  const caret = caretIn(root, x, y)
-  if (!caret) return undefined
-  const before = beforeCaret(root, caret)
-  let at = 0
-  if (root.querySelector('.callout')) {
-    // The title is drawn from the [!NOTE] line, so it does not match it: compare from the body on.
-    const title = root.querySelector(':scope > .callout > .callout-title')
-    const body = raw.indexOf('\n') + 1
-    if (!title || body === 0 || root.querySelectorAll('.callout').length > 1) return undefined
-    if (title.contains(caret.startContainer)) return body - 1
-    before.setStartAfter(title)
-    at = body
-  }
-  const links = Array.from(root.querySelectorAll('a:not(.anchor), [data-img]'))
-  if (links.some((link) => before.intersectsNode(link))) {
-    // A prefix match might skip from a label into its URL. An exact visible suffix, with whitespace
-    // ignored (Range joins paragraphs), can still locate the caret safely after the link.
-    const after = document.createRange()
-    after.selectNodeContents(root)
-    after.setStart(caret.startContainer, caret.startOffset)
-    if (links.some((link) => after.intersectsNode(link))) return undefined
-    const suffix = after.toString()
-    let end = raw.length
-    for (let i = suffix.length - 1; i >= 0; i--) {
-      if (space.test(suffix[i])) continue
-      while (end > 0 && space.test(raw[end - 1])) end--
-      if (end === 0 || raw[end - 1] !== suffix[i]) return undefined
-      end--
-    }
-    return end
-  }
-  for (const ch of before.toString()) {
-    if (space.test(ch)) continue
-    const next = raw.indexOf(ch, at)
-    if (next < 0 || next - at > MAX_MARKS) return undefined
-    at = next + ch.length
-  }
-  return at
-}
 
 type CodePreview = { host: HTMLElement; from: number; to: number; length: number }
 const activeCode = new WeakMap<HTMLElement, CodePreview>()
@@ -246,7 +172,7 @@ function listHit(block: HTMLElement, target: HTMLElement, raw: string, x: number
   const range = ranges[Array.from(containing.children).indexOf(item)]
   if (!range) return
   const { from, to } = range
-  return { kind: 'list', from, item, length: to - from, cursor: sourceOffsetAt(item, raw.slice(from, to), x, y) ?? to - from }
+  return { kind: 'list', from, item, length: to - from, cursor: sourceOffsetAt(item, raw.slice(from, to), x, y) ?? textEnd(raw.slice(from, to)) }
 }
 
 const editItem = (item: HTMLElement, from: number, to: number, cursor: number): EditPart => ({
