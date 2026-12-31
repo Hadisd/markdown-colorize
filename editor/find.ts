@@ -89,9 +89,14 @@ export function mountFind(parts: {
   const row = el('div', { id: 'find', role: 'search' })
   const input = el('input', { type: 'search', placeholder: 'Find', 'aria-label': 'Find in this file', spellcheck: 'false' })
   const count = el('span', { class: 'count', 'aria-live': 'polite' })
-  const prev = el('button', { type: 'button', title: 'Previous match (Shift+Enter)' }, '↑')
-  const next = el('button', { type: 'button', title: 'Next match (Enter)' }, '↓')
-  const close = el('button', { type: 'button', title: 'Close (Esc)' }, '×')
+  const button = (title: string, shape: string): HTMLButtonElement => {
+    const made = el('button', { type: 'button', class: 'icon', title })
+    made.innerHTML = icon(shape)
+    return made
+  }
+  const prev = button('Previous match (Shift+Enter)', '<path d="M8 13.5v-11M3.5 7 8 2.5 12.5 7"/>')
+  const next = button('Next match (Enter)', '<path d="M8 2.5v11M3.5 9 8 13.5 12.5 9"/>')
+  const close = button('Close (Esc)', '<path d="M4 4l8 8M12 4l-8 8"/>')
   row.append(input, count, prev, next, close)
   row.hidden = true
   bar.insertBefore(toggle, before)

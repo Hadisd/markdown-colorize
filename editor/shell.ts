@@ -16,9 +16,9 @@ export function mountShell() {
   widthBtn.innerHTML = icon('<path d="M2 2.5v11M14 2.5v11M5.5 5h5M5.5 8h5M5.5 11h5"/>')
   const paletteBtn = el('button', { type: 'button', class: 'icon', title: 'Dim: soften the colors', 'aria-label': 'Dim' })
   paletteBtn.innerHTML = icon('<path d="M8 1.9S3.6 6.7 3.6 9.8a4.4 4.4 0 0 0 8.8 0C12.4 6.7 8 1.9 8 1.9z"/><path d="M8 14.2a4.4 4.4 0 0 0 4.4-4.4C12.4 6.7 8 1.9 8 1.9z" fill="currentColor"/>')
-  // A frame around one line of text.
+  // A target.
   const focusBtn = el('button', { type: 'button', class: 'icon', title: 'Focus mode: dim all but the block you are reading', 'aria-label': 'Focus mode' })
-  focusBtn.innerHTML = icon('<path d="M2.2 5.2v-3h3M10.8 2.2h3v3M13.8 10.8v3h-3M5.2 13.8h-3v-3M5 8h6"/>')
+  focusBtn.innerHTML = icon('<circle cx="8" cy="8" r="5.8"/><circle cx="8" cy="8" r="1.9" fill="currentColor" stroke="none"/>')
   // One button for the theme: it shows a sun in dark mode and a moon in light mode, the theme a
   // click switches to. "Auto" (follow Orca) stays the default in Settings until it is clicked.
   const themeBtn = el('button', { type: 'button', class: 'icon' })

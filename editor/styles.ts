@@ -39,7 +39,7 @@ export const CSS = `
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
 body { font-family: var(--md-text-font, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif); font-size: 15px; line-height: 1.7; }
 #shell { display: flex; flex-direction: column; height: 100vh; }
-#bar { display: flex; flex-wrap: wrap; row-gap: 4px; align-items: center; gap: 8px; padding: 6px 14px; flex: none;
+#bar { display: flex; flex-wrap: wrap; row-gap: 4px; align-items: center; gap: 6px; padding: 5px 14px; flex: none;
   border-bottom: 1px solid var(--line); color: var(--dim); font-size: 12px; }
 #bar .grow { flex: 1; }
 #bar > span:first-child { white-space: nowrap; }
@@ -49,7 +49,7 @@ body { font-family: var(--md-text-font, ui-sans-serif, system-ui, -apple-system,
 #bar button, #find button { font: inherit; color: var(--fg); background: transparent; cursor: pointer;
   border: 1px solid var(--line); border-radius: 6px; padding: 2px 9px; }
 #bar button:hover, #find button:hover { background: var(--code-bg); }
-#bar button.icon { padding: 4px 8px; display: inline-flex; align-items: center; }
+#bar button.icon, #find button.icon { padding: 3px 6px; display: inline-flex; align-items: center; }
 #text-size { position: fixed; z-index: 20; display: flex; align-items: flex-start; gap: 6px; padding: 5px 9px 4px 8px; font-size: 11px; color: var(--dim);
   background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgb(0 0 0 / .18); animation: size-in .14s ease-out; }
 @keyframes size-in { from { opacity: 0; translate: 0 -4px; } }
