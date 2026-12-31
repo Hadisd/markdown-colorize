@@ -369,6 +369,11 @@ span.math-defs { display: block; }
 .blk.editing { outline: 1px solid color-mix(in srgb, var(--lav) 55%, transparent); outline-offset: 4px; border-radius: 4px;
   background: color-mix(in srgb, var(--lav) 5%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lav) 5%, transparent); }
 .blk.editing > .cm-editor { margin: var(--above, .75em) 0 var(--below, .75em); }
+/* A heading has more room above it in its frame, which is drawn on its own for that. */
+.blk.editing:has(> .cm-editor > .cm-scroller > .cm-content > .cm-h:first-child) { position: relative; isolation: isolate; outline: none; background: none; box-shadow: none; }
+.blk.editing:has(> .cm-editor > .cm-scroller > .cm-content > .cm-h:first-child)::before { content: ''; position: absolute; z-index: -1; inset: -.9em -5px -5px; pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--lav) 55%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--lav) 5%, transparent); animation: frame-in .16s ease-out; }
+@keyframes frame-in { from { opacity: 0; } }
 /* The frame of a block being edited fades in. */
 @keyframes edit-in { from { outline-color: transparent; background-color: transparent; box-shadow: 0 0 0 4px transparent; } }
 .blk.editing, .code-line-editor, .list-item-editor { animation: edit-in .16s ease-out; }
@@ -402,7 +407,7 @@ li.moving { --side: -1.5em; opacity: .7; border-radius: 3px; box-shadow: 0 0 0 3
   0 0 0 4px var(--line), var(--side) 0 0 4px var(--line), 0 8px 20px rgb(0 0 0 / .3); }
 #grip.held { cursor: grabbing; }
 @media (max-width: 760px) { #grip, #add-block { width: 14px; } }
-@media (prefers-reduced-motion: reduce) { .blk.editing, .code-line-editor, .list-item-editor, #grip, #add-block, #format-bar, #text-size { animation: none; } .drop-line { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .blk.editing, .blk.editing::before, .code-line-editor, .list-item-editor, #grip, #add-block, #format-bar, #text-size { animation: none; } .drop-line { transition: none; } }
 .blk.editing-part { outline: none; background: none; box-shadow: none; }
 .code-line-editor { display: inline-block; width: 100%; vertical-align: baseline; white-space: normal;
   line-height: 1.6; font-style: normal; font-weight: 400; }
@@ -441,12 +446,6 @@ li.moving { --side: -1.5em; opacity: .7; border-radius: 3px; box-shadow: 0 0 0 3
 .cm-h4 { color: var(--green); font-size: 1.05em; }
 .cm-h5 { color: var(--cyan); }
 .cm-h6 { color: var(--lav); font-size: .95em; font-style: italic; }
-/* A line of = or - under a heading takes the space between the text and the line the page draws. */
-.cm-line.cm-h-over { border: 0; padding-bottom: 0 !important; }
-.cm-line.cm-h-under { padding: 0 !important; font-size: calc(var(--md-size, 15px) * .75); line-height: .64; letter-spacing: -.05em; }
-/* The # marks are on the edge of the frame: beside the text there is no room for them. */
-.cm-h-mark { position: relative; top: calc(-4px - .5em); display: inline-block; box-sizing: border-box; width: 0; white-space: pre; vertical-align: top;
-  font: 600 calc(var(--md-size, 15px) * .75)/1 var(--md-code-font, ui-monospace, monospace); }
 .cm-syntax { color: var(--dim) !important; font-weight: 400; font-style: normal; text-decoration: none; }
 .cm-strong { color: var(--orange); font-weight: 650; }
 .cm-em { color: var(--lav); font-style: italic; }

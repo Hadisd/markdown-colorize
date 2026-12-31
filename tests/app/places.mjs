@@ -37,8 +37,6 @@ export default function places(test) {
     ['all of the list', '- two\n  - under\n\nend\n', ['two', 'under', 'end']],
     ['a paragraph', 'one\n\ntwo **bold**\n\nend\n', ['one', 'two', 'end']],
     ['long text', `two ${'word '.repeat(70)}last\n\nend\n`, ['two', 'last', 'end']],
-    ...[1, 2, 3, 4, 5, 6].map((level) => [`a heading ${level}`, `one\n\n${'#'.repeat(level)} two\n\nend\n`, ['one', 'two', 'end']]),
-    ['an underlined heading', 'one\n\ntwo\n===\n\nend\n', ['one', 'two', 'end']],
     ['a quote', 'one\n\n> two\n>\n> next\n\nend\n', ['one', 'two', 'next', 'end']],
     ['a quote in a quote', 'one\n\n> two\n> > next\n\nend\n', ['one', 'two', 'next', 'end']],
     ['a list in a quote', 'one\n\n> two\n>\n> - next\n> - more\n\nend\n', ['one', 'two', 'next', 'more', 'end']],
@@ -97,21 +95,27 @@ export default function places(test) {
     }, text)
   }
 
-  for (const [keys, want] of [
-    [['X'], 'one\n\n## Xtwo\n'], [['Enter', 'X'], 'one\n\n\n## Xtwo\n'], [['Backspace', 'X'], 'oneXtwo\n'], [['Home', 'X'], 'one\n\nX## two\n']
-  ]) {
-    test(`Home in a heading is the start of its text, then ${keys.join(' ')}`, 'one\n\n## two\n', async (t) => {
+  for (const level of [1, 2, 3, 4, 5, 6]) {
+    const text = `one\n\n${'#'.repeat(level)} two\n\nend\n`
+    test(`an open heading ${level}: its marks are beside its text, and no line goes up or down`, text, async (t) => {
+      const placesOf = () => Promise.all(['one', 'two', 'end'].map((word) => t.boxOf(word)))
+      const before = await placesOf()
+      await t.click('two')
+      await t.wait(40)
+      const after = await placesOf()
+      after.forEach(([, top], i) => {
+        if (Math.abs(top - before[i][1]) > 1) say(`line ${i} went ${top - before[i][1]} px down`)
+      })
+      const [marksLeft, marksTop, , marksBottom] = await t.boxOf('#'.repeat(level))
+      const [left, top, , bottom] = after[1]
+      if (!(marksLeft < left && Math.abs(marksTop - top) < 1 && Math.abs(marksBottom - bottom) < 1)) say('the marks are not beside the text')
+      if (Math.abs(marksLeft - before[1][0]) > 1) say('the marks do not start where the text did')
+    }, text)
+  }
+  for (const [keys, want] of [[['X'], 'one\n\nX## two\n'], [['Backspace', 'X'], 'oneXtwo\n'], [['Enter', 'X'], 'one\n\n\nX## two\n']]) {
+    test(`Home in a heading is in front of its marks, then ${keys.join(' ')}`, 'one\n\n## two\n', async (t) => {
       await t.clickHome('two')
       for (const key of keys) await t.press(key)
     }, want)
   }
-  test('a new heading: the cursor is where its text will be', 'one\n', async (t) => {
-    await t.click('one')
-    await t.clickAdd()
-    await t.evaluate(`[...document.querySelectorAll('[role=menuitem]')].find((item) => item.textContent.trim() === 'Heading').click()`)
-    await t.wait(60)
-    const height = await t.evaluate(`document.querySelector('.cm-cursor').getBoundingClientRect().height`)
-    if (!(height > 20)) say(`the cursor is ${height} px high`) // that of the marks is 11
-    await t.type('T')
-  }, 'one\n\n## T\n')
 }

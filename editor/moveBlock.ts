@@ -91,10 +91,10 @@ const TIPS = {
 }
 
 const topOf = (el: Element): number => el.getBoundingClientRect().top
-/** The middle of the first line of text in `el`, a block or an item. The marks of an open heading are above its text. */
+/** The middle of the first line of text in `el`, a block or an item. */
 export const firstLine = (el: HTMLElement): number => {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) =>
-    n.textContent?.trim() && !n.parentElement?.closest('.anchor, .copy, .cm-h-mark') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT)
+    n.textContent?.trim() && !n.parentElement?.closest('.anchor, .copy') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT)
   const text = walker.nextNode()
   const range = document.createRange()
   if (text) {

@@ -1,29 +1,14 @@
-// An open list, quote or heading laid out as the page draws it, so that its text stays where it was when it is opened.
-// The marks go where the bullet, the bar or nothing was; the indentation in the file is not shown as such. The styles
+// An open list or quote laid out as the page draws it, so that its text stays where it was when it is opened.
+// The marks go where the bullet or the bar was; the indentation in the file is not shown as such. The styles
 // are in editor/styles.ts.
 import { StateField, type EditorState, type Range } from '@codemirror/state'
-import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
-import { syntaxTree } from '@codemirror/language'
+import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
 import { isItem, listLines, type ListLine } from './listLines'
 
-const HEADING = /^ {0,3}#{1,6}[ \t]+/
 const QUOTE = /^ {0,3}>(?:[ \t]? {0,3}>)*[ \t]?/
 const CALLOUT = /^ {0,3}>[ \t]*\[!\w+\]/
 /** Longer texts stay as they are written, so that typing stays fast. */
 const MAX_LINES = 5000
-
-/** How many characters the # marks of a heading take, which is what the text starts with; 0 for another text. */
-export const headingMarks = (state: EditorState): number => HEADING.exec(state.doc.line(1).text)?.[0].length ?? 0
-
-/** Stands where the text of an empty heading will be, so that the cursor is there and not beside the marks. */
-class NoText extends WidgetType {
-  override eq(): boolean { return true }
-  override toDOM(): HTMLElement {
-    const el = document.createElement('span')
-    el.textContent = '\u200b' // no width, but the height of a letter
-    return el
-  }
-}
 
 type Line = {
   classes: string[]
@@ -93,20 +78,10 @@ const quote = (texts: string[]): Line[] => {
   })
 }
 
-/** A heading with a line of = or - under it. */
-const underlined = (texts: string[]): Line[] =>
-  texts.map((_, i): Line => ({ classes: i === texts.length - 1 ? ['cm-h-under'] : ['cm-h-over'], before: 0 }))
-
 function layOut(state: EditorState): DecorationSet {
   const { doc } = state
   const first = doc.line(1).text
-  const marks = headingMarks(state)
-  if (marks > 0) {
-    const above = Decoration.mark({ class: 'cm-h-mark' }).range(0, marks)
-    return Decoration.set(marks < first.length ? above : [above, Decoration.widget({ widget: new NoText(), side: 1 }).range(marks)])
-  }
-  const block = syntaxTree(state).topNode.firstChild
-  const make = isItem(first) ? list : QUOTE.test(first) ? quote : block?.name.startsWith('Setext') && block.to === doc.length ? underlined : null
+  const make = isItem(first) ? list : QUOTE.test(first) ? quote : null
   if (!make || doc.lines > MAX_LINES) return Decoration.none
   const found: Range<Decoration>[] = []
   const texts = [...doc.iterLines()]
@@ -122,6 +97,6 @@ function layOut(state: EditorState): DecorationSet {
 
 export const layout = StateField.define<DecorationSet>({
   create: layOut,
-  update: (value, tr) => (tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? layOut(tr.state) : value),
+  update: (value, tr) => (tr.docChanged ? layOut(tr.state) : value),
   provide: (field) => EditorView.decorations.from(field)
 })

@@ -9,7 +9,7 @@ import { deleteMarkupBackward, markdown, markdownLanguage } from '@codemirror/la
 import { indentUnit, syntaxTree } from '@codemirror/language'
 import type { FormatEdit } from '../editor/format'
 import { colorField, refreshCodeColors } from './live/colors'
-import { headingMarks, layout } from './live/layout'
+import { layout } from './live/layout'
 import { continueOrLeave, listIndent, pasteLink, pasteMarkdown, tableTab, toggleFormat } from './live/commands'
 
 /** Code is colored again once typing has stopped for this long. */
@@ -134,20 +134,9 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     options.onMove?.(direction, view.state.selection.main.head)
     return moved !== undefined || options.onMove !== undefined
   }
-  /** Whether the cursor is at the start; in a heading that is where its text starts, as its marks are not beside it. */
-  const isAtStart = ({ state }: EditorView): boolean => {
-    const { empty, head } = state.selection.main
-    return empty && (head === 0 || options.codeLang === undefined && head === headingMarks(state))
-  }
   const join = (direction: 'up' | 'down') => (view: EditorView): boolean => {
     const { empty, head } = view.state.selection.main
-    return (direction === 'up' ? isAtStart(view) : empty && head === view.state.doc.length) && options.onJoin?.(direction) === true
-  }
-  /** Enter at the start of a heading's text puts a line above it, not between it and its marks. */
-  const lineAbove = (view: EditorView): boolean => {
-    if (!isAtStart(view) || headingMarks(view.state) === 0) return false
-    view.dispatch({ changes: { from: 0, insert: view.state.lineBreak }, scrollIntoView: true, userEvent: 'input' })
-    return true
+    return empty && head === (direction === 'up' ? 0 : view.state.doc.length) && options.onJoin?.(direction) === true
   }
   const extensions: Extension[] = [
     history(),
@@ -167,7 +156,6 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
       { key: 'Backspace', run: join('up') },
       { key: 'Delete', run: join('down') },
       ...(options.codeLang === undefined ? [
-        { key: 'Enter', run: lineAbove },
         { key: 'Enter', run: continueOrLeave },
         { key: 'Backspace', run: deleteMarkupBackward },
         { key: 'Tab', run: (v: EditorView) => tableTab(true)(v) || listIndent(true)(v), shift: (v: EditorView) => tableTab(false)(v) || listIndent(false)(v) },
