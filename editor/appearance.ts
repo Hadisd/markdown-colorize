@@ -3,6 +3,7 @@ import { renderDiagrams } from './diagrams'
 import { icon } from './icon'
 import { resize } from './inView'
 import { fontOf, fontStack, readOrcaTextFont, readPrefs, type Prefs } from './prefs'
+import type { FocusMode } from './focusMode'
 import type { Shell } from './shell'
 import { mountTextSize } from './textSize'
 
@@ -21,12 +22,13 @@ export function mountAppearance(o: {
   /** The font of Orca's editor, as a CSS list. */
   orcaFont: string
   shell: Shell
+  focusMode: FocusMode
   /** The outline may have been shown or hidden. */
   outlineShown: () => void
   /** Web images were turned on or off in Settings. */
   remoteImagesChanged: () => void
 }): void {
-  const { prefs, shell: { docEl, outline, outlineBtn, widthBtn, paletteBtn, themeBtn, sizeBtn } } = o
+  const { prefs, shell: { docEl, outline, outlineBtn, widthBtn, focusBtn, paletteBtn, themeBtn, sizeBtn } } = o
   let themeIcon = '' // the theme shown now
   let lastLook = ''
   let { orcaFont } = o
@@ -37,6 +39,8 @@ export function mountAppearance(o: {
     root.classList.toggle('vivid', prefs.vivid)
     docEl.style.maxWidth = prefs.wide ? '' : NARROW // not a variable: with one, every block is styled again
     widthBtn.setAttribute('aria-pressed', String(!prefs.wide))
+    o.focusMode.set(prefs.focus)
+    focusBtn.setAttribute('aria-pressed', String(prefs.focus))
     // Orca stamps `light` or `dark` on <html>; "Auto" copies it, "Dark" and "Light" ignore it.
     const shown = prefs.mode === 'auto' ? (root.classList.contains('light') ? 'light' : 'dark') : prefs.mode
     root.classList.toggle('mode-light', shown === 'light')
@@ -103,6 +107,11 @@ export function mountAppearance(o: {
     prefs.wide = !prefs.wide
     remember('contentWidth', prefs.wide ? 'full' : 'narrow')
     resize(docEl, applyPrefs)
+  })
+  focusBtn.addEventListener('click', () => {
+    prefs.focus = !prefs.focus
+    remember('focusMode', prefs.focus)
+    applyPrefs()
   })
   paletteBtn.addEventListener('click', () => {
     prefs.vivid = !prefs.vivid

@@ -6,6 +6,8 @@ export type Prefs = {
   outline: boolean
   vivid: boolean
   wide: boolean
+  /** All but the block being read is dim. */
+  focus: boolean
   mode: Mode
   textFont: string
   codeFont: string
@@ -17,7 +19,7 @@ export type Prefs = {
 
 export const MIN_SCALE = 50
 export const MAX_SCALE = 200
-const DEFAULT_PREFS: Prefs = { outline: false, vivid: true, wide: true, mode: 'auto', textFont: '', codeFont: '', fontSize: 15, textScale: 100, remoteImages: true }
+const DEFAULT_PREFS: Prefs = { outline: false, vivid: true, wide: true, focus: false, mode: 'auto', textFont: '', codeFont: '', fontSize: 15, textScale: 100, remoteImages: true }
 
 export const readPrefs = async (): Promise<Prefs> => {
   try {
@@ -28,6 +30,7 @@ export const readPrefs = async (): Promise<Prefs> => {
       outline: s.showOutline === true,
       vivid: s.colorStyle !== 'dim',
       wide: s.contentWidth !== 'narrow',
+      focus: s.focusMode === true,
       mode: s.themeMode === 'dark' || s.themeMode === 'light' ? s.themeMode : 'auto',
       textFont: typeof s.textFont === 'string' ? s.textFont : '',
       codeFont: typeof s.codeFont === 'string' ? s.codeFont : '',

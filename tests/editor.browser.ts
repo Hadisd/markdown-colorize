@@ -1,5 +1,6 @@
 // Regression tests that need a real DOM. Run `npm run test:browser`, then open the printed URL.
 import { mountAppearance } from '../editor/appearance'
+import { mountFocusMode } from '../editor/focusMode'
 import { blockAt, blocksOf, spanOf } from '../editor/blocks'
 import { mountFind } from '../editor/find'
 import { mountFolding } from '../editor/fold'
@@ -274,9 +275,9 @@ async function textSize() {
   Object.assign(window, { orca: { on: () => {}, settings: { set: async (...args: unknown[]) => { saved.push(args) }, onDidChange: () => {} } } })
   const shell = mountShell()
   const { scroll, docEl, sizeBtn } = shell
-  const prefs: Prefs = { outline: false, vivid: true, wide: true, mode: 'dark', textFont: '', codeFont: '', fontSize: 16, textScale: 100, remoteImages: true }
+  const prefs: Prefs = { outline: false, vivid: true, wide: true, focus: false, mode: 'dark', textFont: '', codeFont: '', fontSize: 16, textScale: 100, remoteImages: true }
   createBlockPlacer(docEl).place(renderBlocks(Array.from({ length: 60 }, (_, i) => `Paragraph ${i} ${'with some words '.repeat(20)}`).join('\n\n')).blocks)
-  mountAppearance({ prefs, orcaFont: '', shell, outlineShown: () => {}, remoteImagesChanged: () => {} })
+  mountAppearance({ prefs, orcaFont: '', shell, focusMode: mountFocusMode(shell), outlineShown: () => {}, remoteImagesChanged: () => {} })
   const reading = blocksOf(docEl)[30]
   const top = () => reading.getBoundingClientRect().top - scroll.getBoundingClientRect().top
   scroll.scrollTop += top() + 10
@@ -437,11 +438,11 @@ function textFonts() {
   const { style } = document.documentElement
   const on: Record<string, () => void> = {}
   Object.assign(window, { orca: { on: (name: string, run: () => void) => { on[name] = run }, settings: { onDidChange: () => {} } } })
-  const prefs: Prefs = { outline: false, vivid: true, wide: true, mode: 'dark', textFont: '', codeFont: '', fontSize: 16, textScale: 100, remoteImages: true }
+  const prefs: Prefs = { outline: false, vivid: true, wide: true, focus: false, mode: 'dark', textFont: '', codeFont: '', fontSize: 16, textScale: 100, remoteImages: true }
   const first = () => style.getPropertyValue('--md-text-font').split(', ').slice(0, 2)
   const mount = () => {
     const shell = mountShell()
-    mountAppearance({ prefs, orcaFont: '', shell, outlineShown: () => {}, remoteImagesChanged: () => {} })
+    mountAppearance({ prefs, orcaFont: '', shell, focusMode: mountFocusMode(shell), outlineShown: () => {}, remoteImagesChanged: () => {} })
     return () => shell.bar.parentElement!.remove()
   }
   mount()()

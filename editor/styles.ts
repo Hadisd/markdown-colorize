@@ -360,6 +360,13 @@ span.math-defs { display: block; }
 /* Something in it is wider than the page, which then scrolls sideways. The margins stay inside, as in the others. */
 .part.wide { contain: none; content-visibility: visible; display: flow-root; }
 
+/* ---- Focus mode: all is dim but what is being read (focusMode.ts) ---- */
+#main.focusing #doc { padding-bottom: 65vh; } /* the last block can be scrolled up to where one reads */
+#main.focusing .blk:not(.lit, .moving) { opacity: .3; }
+#main.focusing .blk.pointed:not(.lit, .moving) { opacity: .7; }
+#main.focusing #outline:not(:hover, :focus-within) { opacity: .4; }
+.blk.fading, #outline { transition: opacity .2s; }
+
 /* ---- Click a block to edit it (CodeMirror inside the block) ---- */
 .blk { border-radius: 6px; }
 /* Not in the :hover rule: a cursor is inherited, and all of a block would be styled again when the mouse enters it. */
@@ -408,7 +415,7 @@ li.moving { --side: -1.5em; opacity: .7; border-radius: 3px; box-shadow: 0 0 0 3
   0 0 0 4px var(--line), var(--side) 0 0 4px var(--line), 0 8px 20px rgb(0 0 0 / .3); }
 #grip.held { cursor: grabbing; }
 @media (max-width: 760px) { #grip, #add-block { width: 14px; } }
-@media (prefers-reduced-motion: reduce) { .blk.editing, .blk.editing::before, .code-line-editor, .list-item-editor, #grip, #add-block, #format-bar, #text-size { animation: none; } .drop-line { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .blk.editing, .blk.editing::before, .code-line-editor, .list-item-editor, #grip, #add-block, #format-bar, #text-size { animation: none; } .drop-line, .blk.fading, #outline { transition: none; } }
 .blk.editing-part { outline: none; background: none; box-shadow: none; }
 .code-line-editor { display: inline-block; width: 100%; vertical-align: baseline; white-space: normal;
   line-height: 1.6; font-style: normal; font-weight: 400; }

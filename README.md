@@ -10,7 +10,7 @@ A colorful view for Markdown and MDX files that you can edit in place.
 - **Images:** paste a screenshot or drop a file, and it is saved beside the document.
 - **Drag to move** a block or a list item, or add a new one with **+**.
 - **Find, outline and folding** for long files.
-- **Light, dark and dim** colors.
+- **Light, dark and dim** colors, and a **focus mode** that dims all but the block you are reading.
 
 ![A table cell open for editing, with a menu to add or delete rows and columns or edit the table as Markdown](images/screenshot-table.png)
 

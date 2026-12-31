@@ -11,6 +11,7 @@ import { isBracketBlock } from './bracketMath'
 import { mountClicks } from './clicks'
 import { el } from './dom'
 import { mountFind } from './find'
+import { mountFocusMode } from './focusMode'
 import { mountFolding } from './fold'
 import { mountFoldAll } from './foldAll'
 import { formatTarget } from './formatTarget'
@@ -57,6 +58,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
   const identity = new Promise<string>((resolve) => (identify = resolve))
   const keptAs = (kind: string) => identity.then((id) => ({ store: orca.storage, key: `${kind}:v1:${id}` }))
   mountInView({ scroll, docEl })
+  const focusMode = mountFocusMode({ main, scroll, docEl })
   const tree = mountOutlineTree(outline, { storage: keptAs('outline') })
   const folds = mountFolding({
     docEl,
@@ -64,16 +66,22 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     onChange: (state) => {
       foldAll.update(state)
       heading.changed()
+      focusMode.update()
     }
   })
   const foldAll = mountFoldAll({ button: shell.foldAllBtn, setAll: (fold) => resize(docEl, () => folds.setAll(fold)) })
-  const find = mountFind({ bar, before: themeBtn, scroll, docEl, reveal: folds.reveal })
+  /** The reader is taken to `node`: opens the folded section it is in. */
+  const reveal = (node: Node): void => {
+    folds.reveal(node)
+    focusMode.goTo(node)
+  }
+  const find = mountFind({ bar, before: themeBtn, scroll, docEl, reveal })
   const askWorker = createSender((name, input) =>
     orca.plugin ? orca.plugin.request(name, input as never) : Promise.reject(new Error('the plugin worker is not available')))
   // Images come from the plugin's worker; the document's text lets it find which file this is.
   const images = createImageLoader({ request: askWorker, text: () => doc.value })
   const { holdStill, whenReleased, release } = trackPress({ main, scroll, docEl })
-  const heading = trackHeading({ scroll, docEl, outline, mark: tree.mark, reveal: folds.reveal, beforeJump: release })
+  const heading = trackHeading({ scroll, docEl, outline, mark: tree.mark, reveal, beforeJump: release })
   let toc: BlockRender['toc'] | null = null
   const showOutline = (): void => {
     if (!toc || outline.hidden) return // a long one takes time to make: only once it is looked at
@@ -84,6 +92,7 @@ export async function mountViewer({ mdx }: { mdx: boolean }): Promise<void> {
     prefs,
     orcaFont,
     shell,
+    focusMode,
     outlineShown: showOutline,
     remoteImagesChanged: () => {
       images.resetRemote()

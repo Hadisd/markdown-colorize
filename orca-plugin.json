@@ -112,6 +112,13 @@
         ]
       },
       {
+        "key": "focusMode",
+        "title": "Focus mode",
+        "description": "Dim all but the block you are reading.",
+        "type": "boolean",
+        "default": false
+      },
+      {
         "key": "colorStyle",
         "title": "Color style",
         "type": "string",
