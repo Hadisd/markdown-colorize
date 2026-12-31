@@ -44,7 +44,7 @@ const ROUNDS = 48
 const REDRAW_MS = 450 // the whole page is drawn again a little after a block is left
 const NOT_TEXT = '.copy, .anchor, .fold, .code-head, .empty'
 const LETTERS = `(() => { const doc = document.querySelector('#doc').cloneNode(true); doc.querySelectorAll('${NOT_TEXT}').forEach((el) => el.remove()); return doc.textContent.replace(/\\s+/g, '') })()`
-const HTML = `[...document.querySelectorAll('#doc .blk')].map((blk) => blk.innerHTML.replace(/ class=""|<span class="hljs-[a-z_ ]+"><\\/span>/g, '').replace(/\\s+/g, ' ')).join('\\n')`
+const HTML = `[...document.querySelectorAll('#doc .blk')].map((blk) => blk.innerHTML.replace(/ (?:class|style)=""|<span class="hljs-[a-z_ ]+"><\\/span>/g, '').replace(/\\s+/g, ' ')).join('\\n')`
 
 /** Numbers from 0 to 1 that are the same for the same seed (mulberry32). */
 function randomFrom(seed) {

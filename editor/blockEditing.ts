@@ -215,6 +215,7 @@ export function mountBlockEditing(view: View, o: {
       doc: raw,
       codeLang: part?.codeLang,
       codeIndent: part?.codeIndent,
+      isLoose: part?.isLoose,
       highlight: highlightCode,
       onChange: (text) => {
         // A new block left empty adds nothing, not even the blank line that would separate it.

@@ -430,11 +430,10 @@ li.moving { --side: -1.5em; opacity: .7; border-radius: 3px; box-shadow: 0 0 0 3
 /* A line of a list or quote (src/live/layout.ts): its text starts --in from the left, on every row, and the marks end there. */
 .cm-line.cm-in { padding: var(--over, 0) 0 var(--under, 0) var(--in) !important; text-indent: calc(-1 * var(--in)); }
 .cm-line.cm-quote { padding-right: 1em !important; }
-.cm-line.cm-next { --over: .25em; } /* as between the items on the page */
 .cm-line.cm-gap { line-height: .75; } /* a blank line, as high as the space between two paragraphs */
 .cm-line.cm-codeblock.cm-in { padding: 0 14px 0 calc(var(--in) + 14px) !important; }
 .cm-line.cm-callout { border-left-width: 4px; } .cm-line.cm-callout.cm-gap { line-height: .4; }
-.cm-in-mark { --more: 0em; display: inline-block; box-sizing: border-box; width: calc(var(--in) + var(--more)); margin-left: calc(-1 * var(--more));
+.cm-in-mark { --more: 0em; --box: 0em; display: inline-block; box-sizing: border-box; width: calc(var(--in) + var(--more) + var(--box)); margin-left: calc(-1 * var(--more));
   text-indent: 0; text-align: right; white-space: pre; }
 .cm-cursor, .cm-dropCursor { border-left: 2px solid var(--fg) !important; }
 .cm-selectionBackground { background: color-mix(in srgb, var(--lav) 28%, transparent) !important; }

@@ -20,27 +20,33 @@ type Line = {
 }
 
 const isBlank = (text: string): boolean => text.trim() === ''
-const inList = ({ level, isTask }: ListLine): string => `${level} * var(--li-in)${isTask ? ' + var(--task-in)' : ''}`
-/** A long number needs more room, which it takes on its left. */
-const roomFor = (digits: number): string | undefined => (digits > 0 ? `--more: ${digits * 0.6}em` : undefined)
+const inList = ({ level }: ListLine): string => `${level} * var(--li-in)`
+/** A long number needs more room, which it takes on its left; a task's box does on its right. */
+const roomFor = (line: ListLine | null): string | undefined =>
+  line?.isItem ? `--more: ${line.digits * 0.6}em; --box: ${line.isTask ? 'var(--task-in)' : '0em'}` : undefined
 
-const list = (texts: string[]): Line[] =>
-  listLines(texts).map((line, i): Line => {
+// The space the page has around texts, in em: a paragraph's, an item's.
+const PARAGRAPH = 0.75
+const ITEM = 0.25
+/** The space above an item right under another line of the list, `above`. */
+const spaceUnder = (above: ListLine | null | undefined, item: ListLine): number =>
+  item.list.isLoose || above?.list.isLoose ? PARAGRAPH : ITEM
+
+const list = (isLoose: boolean) => (texts: string[]): Line[] =>
+  listLines(texts, isLoose).map((line, i, lines): Line => {
     if (isBlank(texts[i]) && i < texts.length - 1) return { classes: ['cm-gap'], before: 0 }
     if (!line) return { classes: [], before: 0 }
     const isNext = line.isItem && i > 0 && !isBlank(texts[i - 1])
     return {
-      classes: isNext ? ['cm-in', 'cm-next'] : ['cm-in'],
-      style: `--in: calc(${inList(line)})`,
+      classes: ['cm-in'],
+      style: `--in: calc(${inList(line)})${isNext ? `; --over: ${spaceUnder(lines[i - 1], line)}em` : ''}`,
       before: line.before,
       mark: 'cm-in-mark',
-      markStyle: roomFor(line.digits)
+      markStyle: roomFor(line)
     }
   })
 
-// The space the page has around the texts in a quote, in em: a paragraph's, a list's, the quote's own inside, and what
-// a quote in a quote adds.
-const PARAGRAPH = 0.75
+// And in a quote: a list's, the quote's own inside, and what a quote in a quote adds.
 const LIST = 1
 const INSIDE = 0.1
 const NESTED = LIST + INSIDE
@@ -70,18 +76,18 @@ const quote = (texts: string[]): Line[] => {
     return {
       classes: ['cm-in', ...(isCallout ? ['cm-callout'] : []), ...(isGap ? ['cm-gap'] : [])],
       style: `--in: calc(${depths[i]} * 1em + ${depths[i] - 1} * 3px${line ? ` + ${inList(line)}` : ''});` +
-        `--over: ${isNext && above === 0 ? 0.25 : above}em; --under: ${below}em`,
+        `--over: ${isNext && above === 0 ? spaceUnder(lists[i - 1], line) : above}em; --under: ${below}em`,
       before: marks[i].length + (line?.before ?? 0),
       mark: 'cm-in-mark',
-      markStyle: roomFor(line?.digits ?? 0)
+      markStyle: roomFor(line)
     }
   })
 }
 
-function layOut(state: EditorState): DecorationSet {
+function layOut(state: EditorState, isLoose: boolean): DecorationSet {
   const { doc } = state
   const first = doc.line(1).text
-  const make = isItem(first) ? list : QUOTE.test(first) ? quote : null
+  const make = isItem(first) ? list(isLoose) : QUOTE.test(first) ? quote : null
   if (!make || doc.lines > MAX_LINES) return Decoration.none
   const found: Range<Decoration>[] = []
   const texts = [...doc.iterLines()]
@@ -95,8 +101,9 @@ function layOut(state: EditorState): DecorationSet {
   return Decoration.set(found)
 }
 
-export const layout = StateField.define<DecorationSet>({
-  create: layOut,
-  update: (value, tr) => (tr.docChanged ? layOut(tr.state) : value),
+/** `isLoose`: the item being edited is one of a list with blank lines between its items. */
+export const layout = (isLoose: boolean): StateField<DecorationSet> => StateField.define<DecorationSet>({
+  create: (state) => layOut(state, isLoose),
+  update: (value, tr) => (tr.docChanged ? layOut(tr.state, isLoose) : value),
   provide: (field) => EditorView.decorations.from(field)
 })

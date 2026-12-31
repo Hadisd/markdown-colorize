@@ -12,6 +12,7 @@ type EditPart = {
   cursor: number
   codeLang?: string
   codeIndent?: string
+  isLoose?: boolean
   mount: () => { host: HTMLElement; restore: () => void }
 }
 
@@ -176,18 +177,34 @@ function listHit(block: HTMLElement, target: HTMLElement, raw: string, x: number
   return { kind: 'list', from, item, length: to - from, cursor: sourceOffsetAt(item, raw.slice(from, to), x, y) ?? textEnd(raw.slice(from, to)) }
 }
 
+/** The space above or below an item: also that of what stands at its edge, which goes when the item is opened. */
+function spaceAt(item: Element, side: 'top' | 'bottom'): number {
+  let space = 0
+  for (let el: Element | null = item; el; ) {
+    const style = getComputedStyle(el)
+    space = Math.max(space, parseFloat(side === 'top' ? style.marginTop : style.marginBottom))
+    const inside: ChildNode[] = el.matches('li, ul, ol') ? Array.from(el.childNodes).filter((node) => node.textContent!.trim() !== '') : []
+    const edge = inside.at(side === 'top' ? 0 : -1)
+    el = edge instanceof Element ? edge : null
+  }
+  return space
+}
+
 const editItem = (item: HTMLElement, from: number, to: number, cursor: number): EditPart => ({
   from,
   to,
   cursor: Math.min(cursor, to - from),
+  isLoose: item.querySelector(':scope > p') !== null,
   mount() {
     const children = Array.from(item.childNodes)
+    item.style.marginBlock = `${spaceAt(item, 'top')}px ${spaceAt(item, 'bottom')}px`
     item.classList.add('list-item-editor')
     item.replaceChildren()
     return {
       host: item,
       restore: () => {
         item.classList.remove('list-item-editor')
+        item.style.marginBlock = ''
         item.replaceChildren(...children)
       }
     }

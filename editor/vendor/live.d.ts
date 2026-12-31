@@ -2,6 +2,7 @@ export type LiveOptions = {
   doc: string
   codeLang?: string
   codeIndent?: string
+  isLoose?: boolean
   highlight: (code: string, lang: string) => string
   onChange: (text: string) => void
   onOpenLink: (url: string) => void

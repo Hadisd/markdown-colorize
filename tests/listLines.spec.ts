@@ -22,7 +22,21 @@ test('an item under another one, opened on its own, starts at the first level', 
 
 test('a box belongs to the marker, and an item can be empty', () => {
   assert.deepEqual(read('- [ ] a\n  - [x] b\n- \n-'), ['1+:- [ ] ', '2+:  - [x] ', '1+:- ', '1+:-'])
-  assert.deepEqual(listLines(['- [ ] a', '  more', '100. b']).map((line) => [line?.isTask, line?.digits]), [[true, 0], [true, 0], [false, 2]])
+  assert.deepEqual(listLines(['- [ ] a', '  more', '100. b']).map((line) => [line?.isTask, line?.digits]), [[true, 0], [false, 0], [false, 2]])
+})
+
+test('a list is loose with a blank line between its items, or between what one of them holds', () => {
+  const loose = (text: string, isLoose?: boolean): string => listLines(text.split('\n'), isLoose).map((line) => (line === null ? ' ' : line.list.isLoose ? '+' : '-')).join('')
+  assert.equal(loose('- a\n- b\n  - c'), '---')
+  assert.equal(loose('- a\n- b\n\n- c'), '++ +')
+  assert.equal(loose('- a\n  - b\n\n- c'), '+- +') // the blank line is after the item under a, not in its list
+  assert.equal(loose('- a\n  - b\n\n  - c\n- d'), '-+ +-')
+  assert.equal(loose('- a\n\n  - b\n- c'), '+ -+')
+  assert.equal(loose('- a\n  - b\n\n  more\n- c'), '+- ++')
+  assert.equal(loose('- a\n  ```\n  b\n\n  c\n  ```\n- d'), '--- ---') // in code it is no space between things
+  assert.equal(loose('text\n\n- a\n- b\n\ntext\n\n- c\n\n- d'), '  --   + +')
+  assert.equal(loose('- a\n  - b\n\n  * c'), '+- -') // two lists under a
+  assert.equal(loose('- a\n  - b', true), '+-') // one item of a loose list, on its own
 })
 
 test('more of a text, code, and what is in no item', () => {

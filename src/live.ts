@@ -21,6 +21,8 @@ export type LiveOptions = {
   codeLang?: string
   /** What Tab inserts in a line of code (a tab or some spaces); two spaces if not given. */
   codeIndent?: string
+  /** The item being edited is one of a list whose items are drawn as paragraphs, with more space between them. */
+  isLoose?: boolean
   /** highlight.js HTML for `code` in language `lang` (HTML-escaped text inside <span class="hljs-…">). */
   highlight: (code: string, lang: string) => string
   onChange: (text: string) => void
@@ -144,7 +146,7 @@ export function createLive(parent: HTMLElement, options: LiveOptions): LiveEdito
     EditorView.lineWrapping,
     options.codeLang === undefined ? markdown({ base: markdownLanguage, addKeymap: false }) : indentUnit.of(codeIndent),
     colorField(options),
-    options.codeLang === undefined ? Prec.lowest(layout) : [], // the lowest is around the colors
+    options.codeLang === undefined ? Prec.lowest(layout(options.isLoose === true)) : [], // the lowest is around the colors
     Prec.highest(EditorView.domEventHandlers({ keydown: pageHistory })), // before every keymap
     keymap.of([
       { key: 'Escape', run: leave },
