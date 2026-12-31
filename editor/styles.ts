@@ -189,7 +189,7 @@ ul ul li::marker { color: var(--cyan); }
 ul ul ul li::marker { color: var(--green); }
 .task.todo { color: var(--dim); } .task.done { color: var(--green); }
 /* A task's box, drawn (not a ☐ character, whose size depends on the font) and set where the bullet was. */
-li:has(> button.task), li:has(> p:first-child > button.task) { list-style: none; }
+li.is-task { list-style: none; }
 button.task { appearance: none; position: relative; display: inline-block; box-sizing: border-box; width: 1.15em;
   height: 1.15em; margin: 0 .5em 0 -1.45em; padding: 0; vertical-align: -.22em; font: inherit;
   background: none; border: calc(var(--md-size, 15px) * 2 / 15) solid currentColor; border-radius: .27em; cursor: pointer; }
@@ -198,10 +198,11 @@ button.task.done::after { content: ''; position: absolute; left: 50%; top: 44%; 
   border: solid var(--bg); border-width: 0 .14em .14em 0; transform: translate(-50%, -50%) rotate(45deg); }
 button.task.done + .task-text { text-decoration: line-through; }
 /* A done task is dim with all that is under it, but not other tasks there, nor an item being edited.
-   The box is in a paragraph when there are blank lines between the items. */
+   The box is in a paragraph (.task-line) when there are blank lines between the items. The class of the item comes
+   first: written as what comes after a done box, these were tried on every element of the page and all beside it. */
 button.task.done + .task-text,
-:is(button.task.done, .task-line:has(> button.task.done)) ~ :not(ul, ol, .task-text),
-:is(button.task.done, .task-line:has(> button.task.done)) ~ :is(ul, ol) > li:not(.has-task, .list-item-editor, :has(.list-item-editor)) { opacity: .55; }
+li.is-done > :not(ul, ol, button, .task-line, .task-text),
+li.is-done > :is(ul, ol) > li:not(.has-task, .list-item-editor, :has(.list-item-editor)) { opacity: .55; }
 button.task:hover { filter: brightness(1.25); }
 button.task:focus-visible { outline: 2px solid var(--lav); outline-offset: 2px; }
 #doc:not(.editable) button.task { cursor: default; pointer-events: none; }

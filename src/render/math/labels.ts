@@ -34,6 +34,8 @@ const labelsIn = (tree: unknown): string[] => {
   const id = (tree as Node).type === 'html' ? (tree as Node).attributes?.id : undefined
   return id === undefined ? partsOf(tree).flatMap(labelsIn) : [id.slice(ANCHOR_PREFIX.length)]
 }
+/** False for what only looks like one in the text: \\label (a new line), \labels. */
+export const hasLabel = (tree: unknown[]): boolean => labelsIn(tree).length > 0
 const textIn = (tree: unknown): string =>
   Array.isArray(tree) ? tree.map(textIn).join('')
   : tree === null || typeof tree !== 'object' ? ''

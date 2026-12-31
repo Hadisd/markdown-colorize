@@ -88,6 +88,7 @@ export function mountTaskBoxes({ docEl, canEdit, file, page, draw, blockAt }: Vi
     const done = next[at] !== ' '
     liveBox.classList.toggle('done', done)
     liveBox.classList.toggle('todo', !done)
+    liveBox.closest('li')?.classList.toggle('is-done', done)
     liveBox.setAttribute('aria-pressed', String(done))
     liveBox.setAttribute('aria-label', done ? 'Done' : 'To do')
   })

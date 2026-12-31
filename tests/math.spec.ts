@@ -135,6 +135,17 @@ test('labels: the numbers they stand for', () => {
   assert.deepEqual(labels(T`\begin{equation}\begin{split}a\\b\end{split}\label{a}\end{equation}`), [['eq:a', 0]])
   assert.equal(labels('x'), null)
   assert.match(renderBlocks(T`$$x\label{a}$$`).blocks[0].html, /class="eqn-num"/)
+  // Only a real label gives a formula a number, and a command of the file can have given it one already.
+  for (const tex of [T`x \\label y`, T`x \labels`]) assert.doesNotMatch(renderBlocks(`$$${tex}$$`).blocks[0].html, /eqn-num/, tex)
+  // One with a number of its own is drawn as it is written, or it would get two.
+  const own = [T`\begin{equation}x\label{a}\end{equation}`, T`x\tag{9}\label{a}`, T`\mine x\label{a}\end{equation}`]
+  for (const tex of own) {
+    const { html } = renderBlocks(T`$$\newcommand{\mine}{\begin{equation}}$$
+
+$$${tex}$$`).blocks.at(-1)!
+    assert.match(html, /data-labels="\[\[&quot;eq:a&quot;,/, tex)
+    assert.ok(html.includes(`<annotation encoding="application/x-tex">${tex}</annotation>`), tex)
+  }
 })
 
 test('references, in a formula or a sentence, but nothing else may write HTML', () => {

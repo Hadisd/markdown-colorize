@@ -18,6 +18,9 @@ export type StartEdit = ReturnType<typeof mountBlockEditing>['startEdit']
 
 const escapeText = (t: string): string => t.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'))
 
+/** Read once when the page is there, before anyone clicks. */
+const SAMPLE = '## a **b** *c*\n\n- [d](e) `f`\n  1. [ ] g #112233\n\n> h ==i==\n\n| j | k |\n| - | - |\n\n```js\nconst l = 1\n```\n'
+
 export function mountBlockEditing(view: View, o: {
   /** Runs `close` now, or once the mouse button is released. */
   whenReleased: (close: () => void) => void
@@ -48,7 +51,11 @@ export function mountBlockEditing(view: View, o: {
       .then((mod) => {
         createLive = mod.createLive
         // The first editor adds its styles, and the browser then styles the whole page again: not at the first click.
-        createLive(el('div'), { doc: '', highlight: highlightCode, onChange: () => {}, onOpenLink: () => {} }).destroy()
+        // Its code is slow the first time it runs too, so it is given some of everything to read.
+        const first = createLive(el('div'), { doc: SAMPLE, highlight: highlightCode, onChange: () => {}, onOpenLink: () => {} })
+        first.setCursor(3)
+        first.replace({ from: 3, to: 3, insert: 'a', selFrom: 4, selTo: 4 })
+        first.destroy()
       })
       .catch((error) => {
         loadingEditor = null

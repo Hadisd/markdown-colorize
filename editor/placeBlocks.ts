@@ -5,24 +5,25 @@ import { blocksOf, insertBlock, replaceBlocks, setSpan, tidyParts } from './bloc
 
 type Drawn = { from: number; to: number; html: string }
 
-/** Where the longest run of rising numbers in `list` is; negative numbers do not count. */
-export function longestRising(list: number[]): number[] {
-  const ends: number[] = [] // ends[n]: where the lowest end of a run of n + 1 numbers is
-  const previous = new Array<number>(list.length).fill(-1)
+/** Where the heaviest run of rising numbers in `list` is; negative numbers do not count. */
+export function heaviestRising(list: number[], weights: number[]): number[] {
+  const most = list.reduce((max, value) => Math.max(max, value), -1) + 1
+  const runs = new Int32Array(most + 1).fill(-1) // a Fenwick tree: which place ends the heaviest run up to a number
+  const total = new Float64Array(list.length)
+  const previous = new Int32Array(list.length).fill(-1)
+  const heavier = (a: number, b: number): number => (a < 0 || (b >= 0 && total[b] > total[a]) ? b : a)
+  let last = -1
   list.forEach((value, i) => {
     if (value < 0) return
-    let lo = 0
-    let hi = ends.length
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1
-      if (list[ends[mid]] < value) lo = mid + 1
-      else hi = mid
-    }
-    if (lo > 0) previous[i] = ends[lo - 1]
-    ends[lo] = i
+    let before = -1
+    for (let k = value; k > 0; k -= k & -k) before = heavier(before, runs[k])
+    previous[i] = before
+    total[i] = weights[i] + (before < 0 ? 0 : total[before])
+    for (let k = value + 1; k <= most; k += k & -k) runs[k] = heavier(runs[k], i)
+    last = heavier(last, i)
   })
   const run: number[] = []
-  for (let i = ends.at(-1) ?? -1; i >= 0; i = previous[i]) run.push(i)
+  for (let i = last; i >= 0; i = previous[i]) run.push(i)
   return run.reverse()
 }
 
@@ -100,7 +101,8 @@ export function createBlockPlacer(docEl: HTMLElement) {
         replaceBlocks(docEl, nodes)
         return
       }
-      // Taking a block out and putting it back costs a layout, so only those that must move do.
+      // Taking a block out and putting it back makes the browser style and lay it out again, so only those that must
+      // move do, and of two that change places the smaller one.
       const wasAt = new Map<Element, number>(shown.map((child, i) => [child, i]))
       const heldAt = held && wasAt.get(held.el)
       const places = nodes.map((n, i) => {
@@ -108,7 +110,7 @@ export function createBlockPlacer(docEl: HTMLElement) {
         // A block that crossed the held one moves around it.
         return held && heldAt !== undefined && i !== held.at && at < heldAt !== i < held.at ? -1 : at
       })
-      const stay = new Set(longestRising(places).map((i) => nodes[i]))
+      const stay = new Set(heaviestRising(places, blocks.map((b) => b.html.length + 1)).map((i) => nodes[i]))
       const wanted = new Set(nodes)
       for (const child of shown) if (!wanted.has(child)) child.remove()
       let after: Element | null = null

@@ -37,7 +37,9 @@ test('render: a box is a button that says whether it is done', () => {
   assert.match(html, /<button type="button" class="task done" aria-pressed="true" aria-label="Done"><\/button>\s+<span class="task-text">done<\/span>/)
   // The list under a task is not part of its text.
   assert.match(renderBlocks('- [x] **a**\n  - [ ] b\n').blocks[0].html, /<span class="task-text"><strong>a<\/strong><\/span>\s*<ul>/)
-  assert.match(renderBlocks('- [x] a\n\n- [ ] b\n').blocks[0].html, /<li class="has-task"><p class="task-line"><button[^>]*><\/button> <span class="task-text">a<\/span><\/p>/)
+  assert.match(renderBlocks('- [x] a\n\n- [ ] b\n').blocks[0].html, /<li class="has-task is-task is-done"><p class="task-line"><button[^>]*><\/button> <span class="task-text">a<\/span><\/p>/)
+  // What stands under a task: the item it is in has one, but is none.
+  assert.match(renderBlocks('- a\n  - [ ] b\n').blocks[0].html, /<li class="has-task">a\s*<ul>\s*<li class="has-task is-task">/)
 })
 
 test('every block draws exactly the boxes the Markdown has, in the same state', () => {

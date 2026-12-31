@@ -271,14 +271,21 @@ const buildMarked = (mask: number): CompiledMarked => {
         const task = (box: string, text: string): string => `${box}<span class="task-text">${text}</span>`
         const [first, second, ...rest] = tokens
         let inner: string
+        let own: Token | undefined
         if (first?.type === 'checkbox' && second?.type === 'text') {
+          own = first
           inner = task(this.parser.parse([first]), this.parser.parse([second])) + this.parser.parse(rest)
         } else if (first?.type === 'paragraph' && first.tokens?.[0]?.type === 'checkbox') {
           // With blank lines between the items, the box is in the paragraph.
           const [box, ...text] = first.tokens
+          own = box
           inner = `<p class="task-line">${task(this.parser.parseInline([box]), this.parser.parseInline(text))}</p>\n${this.parser.parse(tokens.slice(1))}`
         } else inner = this.parser.parse(tokens)
-        return `<li${inner.includes('<button type="button" class="task ') ? ' class="has-task"' : ''}>${inner}</li>\n`
+        // Classes, as rules that look for the box from the outside are slow (styles.ts).
+        const classes = inner.includes('<button type="button" class="task ') ? ['has-task'] : []
+        if (own) classes.push('is-task')
+        if ((own as Tokens.Checkbox | undefined)?.checked) classes.push('is-done')
+        return `<li${classes.length > 0 ? ` class="${classes.join(' ')}"` : ''}>${inner}</li>\n`
       },
       checkbox({ checked }: Tokens.Checkbox): string {
         // A button: the editor (editor/tasks.ts) ticks or clears it in the file on click.

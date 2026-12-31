@@ -3,7 +3,7 @@ import katex from 'katex'
 import 'katex/contrib/mhchem'
 import { escapeHtml } from '../text'
 import { engine, type Definition } from './arguments'
-import { isTrusted, labelsOf, type Label } from './labels'
+import { hasLabel, isTrusted, labelsOf, type Label } from './labels'
 import { createFileMacros, defines, type FileMacros } from './macros'
 import './physics'
 import './units'
@@ -31,11 +31,13 @@ const parse = (tex: string, macros: Record<string, Definition>): unknown[] | nul
 /** The formula, with a number if it has a label and none yet, and its labels. */
 const withLabels = (tex: string, macros: Record<string, Definition>): { tex: string; labels: Label[] } => {
   if (!tex.includes('\\label')) return { tex, labels: [] }
-  const labels = labelsOf(parse(tex, macros) ?? [])
+  // Most have no number yet: reading those only once saves a third of their time.
+  const mayHaveNumber = /\\(?:begin|tag)(?![a-zA-Z])/.test(tex) || Object.keys(macros).length > 0
+  const labels = mayHaveNumber ? labelsOf(parse(tex, macros) ?? []) : null
   if (labels) return { tex, labels }
   const numbered = `\\begin{equation}${tex}\\end{equation}`
   const found = parse(numbered, macros)
-  return found ? { tex: numbered, labels: labelsOf(found) ?? [] } : { tex, labels: [] }
+  return found && hasLabel(found) ? { tex: numbered, labels: labelsOf(found) ?? [] } : { tex, labels: [] }
 }
 
 /** `macros` are the file's own commands that the formula may use. */

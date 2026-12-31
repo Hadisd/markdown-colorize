@@ -4,6 +4,7 @@ import { DOC, edit } from './document.mjs'
 
 const REDRAW_MS = 450
 const TASKS = 'One\n\n- [ ] a1\n- [ ] a2\n\nMid text\n\n- [ ] c1\n- [x] c2\n'
+const CODE = `\`\`\`js\n${'const a = 1\n'.repeat(40)}\`\`\`\n`
 const boxes = `[...document.querySelectorAll('button.task')].map((box) => (box.classList.contains('done') ? 'x' : '-') + (box.getAttribute('aria-pressed') === 'true' ? 'x' : '-')).join(' ')`
 
 export default function clicks(test) {
@@ -68,6 +69,34 @@ export default function clicks(test) {
   test('a click under the page, nothing typed', DOC, async (t) => {
     await t.clickBelow()
     await t.press('Escape')
+  }, DOC)
+  test('a done task is dim with what is under it, but not the tasks there', '- [ ] top\n\n  under\n\n  - plain\n  - [ ] sub\n', async (t) => {
+    const dim = () => t.evaluate(`[...document.querySelectorAll('.task-text, li > p:not(.task-line), li li')].filter((e) => getComputedStyle(e).opacity !== '1').map((e) => e.textContent.trim()).join(' ')`)
+    const seen = [await dim()]
+    for (let i = 0; i < 2; i++) {
+      await t.clickBox(0)
+      seen.push(await dim())
+    }
+    if (seen.join('|') !== '|top under plain|') throw new Error(seen.join('|'))
+  }, '- [ ] top\n\n  under\n\n  - plain\n  - [ ] sub\n')
+  test('Alt+Down and Alt+Up over long code: the short text is moved, as moving the code is slow', `Short\n\n${CODE}\nEnd\n`, async (t) => {
+    await t.focusBlock(0)
+    await t.evaluate(`{
+      window.moved = []
+      const seen = new MutationObserver((all) => { for (const one of all) for (const node of one.removedNodes) if (node.classList?.contains('blk')) window.moved.push(node.textContent.trim().slice(0, 5)) })
+      seen.observe(document.querySelector('#doc'), { childList: true, subtree: true })
+    }`)
+    for (const key of ['ArrowDown', 'ArrowUp']) {
+      await t.press(key, 'alt')
+      await t.wait(100)
+    }
+    const moved = await t.evaluate('window.moved.join(" ")')
+    if (moved !== 'Short Short') throw new Error(moved)
+  }, `Short\n\n${CODE}\nEnd\n`)
+  test('no rule makes the browser style a whole list or text again when it gets the focus', DOC, async (t) => {
+    await t.click('First')
+    const slow = await t.evaluate(`[...document.styleSheets, ...document.adoptedStyleSheets].flatMap((s) => [...s.cssRules]).map((r) => r.cssText).filter((r) => /:focus [^{,]*::selection/.test(r)).join(' ')`)
+    if (slow) throw new Error(slow)
   }, DOC)
   test('a new block, then Backspace', DOC, async (t) => {
     await t.clickBelow()

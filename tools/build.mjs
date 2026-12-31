@@ -6,6 +6,21 @@
 import { build } from 'esbuild'
 import { readFileSync, writeFileSync } from 'node:fs'
 
+/** Leaves out a style rule of CodeMirror's for input fields inside the text, which there are none of here. For
+ *  `:focus ::selection` the browser styles all that is in an element again when it gets the focus: 60 ms on a click in a
+ *  list of 2500 items. */
+const withoutFocusRule = {
+  name: 'without-focus-rule',
+  setup(build) {
+    build.onLoad({ filter: /@codemirror[\\/]view[\\/]dist[\\/]index\.js$/ }, ({ path }) => {
+      const source = readFileSync(path, 'utf8')
+      const contents = source.replace(/("& :focus": \{\s*caretColor: "initial !important",)[^{}]*\{\s*"&::selection, & ::selection": \{[^{}]*\}\s*\} : \{\}/, '$1')
+      if (contents === source) throw new Error('CodeMirror no longer has the rule this leaves out: look at hideNativeSelection')
+      return { contents }
+    })
+  }
+}
+
 const bundles = [
   ['src/render.ts', 'editor/vendor/render.js'],
   ['src/live.ts', 'editor/vendor/live.js'], // the block editor (CodeMirror)
@@ -21,6 +36,7 @@ for (const [entry, outfile] of bundles) {
     target: 'es2022',
     minify: true,
     legalComments: 'none',
+    plugins: entry === 'src/live.ts' ? [withoutFocusRule] : [],
     logLevel: 'info'
   })
 }
